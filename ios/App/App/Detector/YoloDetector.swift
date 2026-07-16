@@ -25,14 +25,12 @@ final class YoloDetector {
     private static let iouThreshold: Float = 0.45
 
     let labels: [String]
-    var threshold: Float
 
     private let environment: ORTEnv
     private let session: ORTSession
-    private var inputFloats = [Float](
-        repeating: 0,
-        count: YoloDetector.inputFloatCount
-    )
+    private let inputData: NSMutableData
+    private let lock = NSLock()
+    private var confidenceThreshold: Float
 
     init(modelPath: String, labels: [String], threshold: Float = 0.25) throws {
         guard labels.count == 80 else {
@@ -45,35 +43,46 @@ final class YoloDetector {
         guard try session.inputNames() == [Self.inputName], try session.outputNames() == [Self.outputName] else {
             throw YoloDetectorError.incompatibleModel("需要 images 輸入與 output0 輸出")
         }
-        let validationData = NSMutableData(
+        let inputData = NSMutableData(
             length: Self.inputFloatCount * MemoryLayout<Float>.size
         )!
-        _ = try Self.run(session: session, inputData: validationData)
+        _ = try Self.run(session: session, inputData: inputData)
 
         self.labels = labels
-        self.threshold = threshold
         self.environment = environment
         self.session = session
+        self.inputData = inputData
+        self.confidenceThreshold = threshold
+    }
+
+    func setThreshold(_ threshold: Float) {
+        lock.lock()
+        defer { lock.unlock() }
+        confidenceThreshold = threshold
     }
 
     func detect(pixelBuffer: CVPixelBuffer) throws -> [Detection] {
-        try fillInput(from: pixelBuffer)
-        let inputData = inputFloats.withUnsafeBufferPointer {
-            NSMutableData(
-                bytes: $0.baseAddress!,
-                length: $0.count * MemoryLayout<Float>.size
-            )
-        }
-        let outputData = try Self.run(session: session, inputData: inputData).tensorData()
+        // ponytail: the camera uses one inference queue; this lock only prevents bridge/slider races on shared state.
+        lock.lock()
+        defer { lock.unlock() }
 
-        let floats = outputData.bytes.assumingMemoryBound(to: Float.self)
-        let output = (0..<Self.outputChannels).map { channel in
-            Array(UnsafeBufferPointer(
-                start: floats.advanced(by: channel * Self.candidateCount),
-                count: Self.candidateCount
-            ))
+        try fillInput(from: pixelBuffer)
+        let outputValue = try Self.run(session: session, inputData: inputData)
+        let output: [[Float]] = try withExtendedLifetime(outputValue) {
+            let outputData = try outputValue.tensorData()
+            let floats = outputData.bytes.assumingMemoryBound(to: Float.self)
+            return (0..<Self.outputChannels).map { channel in
+                Array(UnsafeBufferPointer(
+                    start: floats.advanced(by: channel * Self.candidateCount),
+                    count: Self.candidateCount
+                ))
+            }
         }
-        return YoloPostprocessor.parse(output: output, threshold: threshold, iouThreshold: Self.iouThreshold)
+        return YoloPostprocessor.parse(
+            output: output,
+            threshold: confidenceThreshold,
+            iouThreshold: Self.iouThreshold
+        )
     }
 
     private static func run(session: ORTSession, inputData: NSMutableData) throws -> ORTValue {
@@ -118,6 +127,7 @@ final class YoloDetector {
         let sourceHeight = CVPixelBufferGetHeight(pixelBuffer)
         let rowBytes = CVPixelBufferGetBytesPerRow(pixelBuffer)
         let bytes = baseAddress.assumingMemoryBound(to: UInt8.self)
+        let inputFloats = inputData.mutableBytes.assumingMemoryBound(to: Float.self)
         let planeSize = Self.inputSize * Self.inputSize
 
         // ponytail: nearest-neighbor resize is the Phase A ceiling; replace only if device profiling justifies vImage.

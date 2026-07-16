@@ -33,3 +33,4 @@
 - Android 第三輪 gate：generation 驗證與 detector/threshold 實際寫入改為同一個同步 commit；舊 start/download 在排隊、安裝後等待主執行緒 callback，或 threshold 更新期間遇到新 generation，都只會回報已被取代，不再送出舊 `model-ready`。
 - Detector replacement 與 threshold update 以內部 typed outcome 保證 stopped、executor rejection、commit/close 例外皆完成一次 callback；未取得 ownership 的新 detector 必定關閉，已安裝 detector 不會被錯誤關閉，download flag 則由 `finally` 在所有完成路徑重設。
 - iOS 已加入官方 `onnxruntime-objc` 1.27.0、固定 YOLO11n shape/name 驗證、BGRA 到 NCHW 前處理及與 Android 一致的 class-aware NMS；Windows 無 Swift/Xcode，仍待 macOS 執行 `pod install`、Swift self-check 與 simulator build。
+- iOS 推論輸入改為固定 `NSMutableData` backing、輸出在 `ORTValue` 明確存活範圍內複製，並以單鎖保護共用 buffer 與信心門檻，避免 bridge 滑桿和推論 data race。
