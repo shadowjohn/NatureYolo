@@ -12,3 +12,7 @@
 - 專案根目錄將提供 `run.bat`，讓 Windows 一個指令安裝並啟動連接的 Android 實機。
 - 完整設計見 `docs/superpowers/specs/2026-07-16-nature-yolo-phase-a-design.md`。
 - 已完成 Phase A 實作計畫；實測 project 11 ONNX 為 input `[1,3,640,640]`、output `[1,84,8400]`、opset 14 且無 metadata。
+
+## 2026-07-16
+
+- Phase A 實作採用 `.worktrees/` 隔離工作區，開發分支為 `codex/nature-yolo-phase-a`，避免直接在 `main` 修改。
