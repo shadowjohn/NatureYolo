@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">物種辨識</string>
+    <string name="title_activity_main">物種辨識</string>
+    <string name="package_name">tw.gis.natureapp</string>
+    <string name="custom_url_scheme">tw.gis.natureapp</string>
+</resources>
