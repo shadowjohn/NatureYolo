@@ -22,3 +22,7 @@
 - Web 啟動狀態改以 `start()` 的 `modelReady` 回傳值兜底；信心度設定會排除非有限值並限制在 `0.05` 至 `0.90`，原生 listener 在延遲註冊期間卸載也會正確釋放。
 - `start()` 回傳結果不會覆蓋相機權限拒絕或錯誤狀態；若讀取偏好設定期間 App 已卸載，也不會再啟動原生偵測器。
 - Android 已加入 CameraX 1.6.1 與 ONNX Runtime 1.27.0，完成固定 `[1,3,640,640]` / `[1,84,8400]` YOLO11n CPU 推論、NCHW 前處理、正規化框與 class-aware NMS；信心門檻預設 `0.25`。
+- Android 已完成 `NatureDetector` 原生 bridge：僅請求相機權限，使用 CameraX 後鏡頭即時預覽與單一 in-flight 推論，原生紅框顯示繁中類別與信心度，背景自動 unbind、回前景重綁。
+- project 11 模型固定驗證 `10788809` bytes，下載先寫 `.part`、用臨時 ONNX session 驗證，再以原子替換保存；失敗只移除暫存檔並保留既有模型。
+- CameraX 內建 `ImageProxy.toBitmap()` 負責 YUV row/pixel stride，再套用已測試的 frame rotation；BBox 依 PreviewView 的 center-crop 對應來源畫面比例。
+- 本機已通過 Web build/test、Capacitor Android sync、Android unit tests 與 debug APK 組建；此環境找不到 adb，實機權限、相機、下載與即時框選仍待 Android 10+ 裝置驗收。
