@@ -3,6 +3,8 @@ package tw.gis.natureapp.detector
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
@@ -43,5 +45,59 @@ class YoloDetectorTest {
         val actual = FloatArray(6)
         buffer.get(actual)
         assertArrayEquals(floatArrayOf(1f, 0f, 0f, 1f, 0f, 0f), actual, .001f)
+    }
+
+    @Test
+    fun landscapeLetterboxRemovesVerticalPadding() {
+        val geometry = LetterboxGeometry(640, 480)
+        val output = arrayOf(
+            floatArrayOf(.5f), floatArrayOf(.5f), floatArrayOf(.5f), floatArrayOf(.375f),
+            floatArrayOf(.9f),
+        )
+
+        val detection = YoloPostprocessor.parse(output, .25f, .45f, geometry).single()
+
+        assertEquals(640, geometry.contentWidth)
+        assertEquals(480, geometry.contentHeight)
+        assertEquals(80, geometry.padTop)
+        assertEquals(.25f, detection.left, .001f)
+        assertEquals(.25f, detection.top, .001f)
+        assertEquals(.75f, detection.right, .001f)
+        assertEquals(.75f, detection.bottom, .001f)
+    }
+
+    @Test
+    fun portraitLetterboxRemovesHorizontalPadding() {
+        val geometry = LetterboxGeometry(480, 640)
+        val output = arrayOf(
+            floatArrayOf(.5f), floatArrayOf(.5f), floatArrayOf(.375f), floatArrayOf(.5f),
+            floatArrayOf(.9f),
+        )
+
+        val detection = YoloPostprocessor.parse(output, .25f, .45f, geometry).single()
+
+        assertEquals(480, geometry.contentWidth)
+        assertEquals(640, geometry.contentHeight)
+        assertEquals(80, geometry.padLeft)
+        assertEquals(.25f, detection.left, .001f)
+        assertEquals(.25f, detection.top, .001f)
+        assertEquals(.75f, detection.right, .001f)
+        assertEquals(.75f, detection.bottom, .001f)
+    }
+
+    @Test
+    fun letterboxClampsPartialPaddingAndDropsPaddingOnlyBoxes() {
+        val geometry = LetterboxGeometry(480, 640)
+        val output = arrayOf(
+            floatArrayOf(.125f, .05f), floatArrayOf(.5f, .5f),
+            floatArrayOf(.15f, .05f), floatArrayOf(.5f, .2f),
+            floatArrayOf(.9f, .8f),
+        )
+
+        val detections = YoloPostprocessor.parse(output, .25f, .45f, geometry)
+
+        assertEquals(1, detections.size)
+        assertEquals(0f, detections.single().left, .001f)
+        assertTrue(detections.single().right > 0f)
     }
 }

@@ -5,6 +5,10 @@ import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import ai.onnxruntime.TensorInfo
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -40,11 +44,24 @@ class YoloDetector(
 
     // ponytail: Bitmap preprocessing is the Phase A ceiling; use direct pixel-buffer conversion only if measured latency requires it.
     fun detect(bitmap: Bitmap): List<Detection> {
-        val scaled = Bitmap.createScaledBitmap(bitmap, INPUT_SIZE, INPUT_SIZE, true)
+        val geometry = LetterboxGeometry(bitmap.width, bitmap.height, INPUT_SIZE)
+        val letterboxed = Bitmap.createBitmap(INPUT_SIZE, INPUT_SIZE, Bitmap.Config.ARGB_8888)
         try {
-            scaled.getPixels(pixels, 0, INPUT_SIZE, 0, 0, INPUT_SIZE, INPUT_SIZE)
+            letterboxed.eraseColor(Color.rgb(PADDING_VALUE, PADDING_VALUE, PADDING_VALUE))
+            Canvas(letterboxed).drawBitmap(
+                bitmap,
+                null,
+                Rect(
+                    geometry.padLeft,
+                    geometry.padTop,
+                    geometry.padLeft + geometry.contentWidth,
+                    geometry.padTop + geometry.contentHeight,
+                ),
+                Paint(Paint.FILTER_BITMAP_FLAG),
+            )
+            letterboxed.getPixels(pixels, 0, INPUT_SIZE, 0, 0, INPUT_SIZE, INPUT_SIZE)
         } finally {
-            if (scaled !== bitmap) scaled.recycle()
+            letterboxed.recycle()
         }
         fillNchw(pixels, inputBuffer)
 
@@ -52,7 +69,7 @@ class YoloDetector(
             session.run(mapOf(inputName to tensor)).use { result ->
                 @Suppress("UNCHECKED_CAST")
                 val output = result[0].value as Array<Array<FloatArray>>
-                return YoloPostprocessor.parse(output.single(), threshold, IOU_THRESHOLD)
+                return YoloPostprocessor.parse(output.single(), threshold, IOU_THRESHOLD, geometry)
             }
         }
     }
@@ -65,6 +82,7 @@ class YoloDetector(
         private const val INPUT_SIZE = 640
         private const val INPUT_FLOAT_COUNT = 3 * INPUT_SIZE * INPUT_SIZE
         private const val IOU_THRESHOLD = .45f
+        private const val PADDING_VALUE = 114
         private val INPUT_SHAPE = longArrayOf(1, 3, 640, 640)
 
         internal fun validateModel(inputShape: LongArray, outputShape: LongArray, labels: List<String>) {

@@ -50,3 +50,4 @@
 - Android adaptive icon 改用正確的 108dp 密度資產且移除重複 inset；`run.bat` 可搜尋常見廠牌的任意 JDK 21+，README 的 Swift 自我檢查也會先回到專案根目錄。
 - Windows `for /d` 不會展開被雙引號包住的 wildcard；JDK 搜尋改用 `dir /b /ad` 列舉含空白路徑，並以模擬 JDK 17/21 的行為檢查避免回歸。
 - V2302（Android 15）實機已確認 YOLO 紅框會正確包住畫面物件，並顯示繁中類別與信心度；驗收畫面辨識出電視、椅子、杯子與手機，門檻為 `0.25`，且無 AndroidRuntime crash。
+- Android/iOS 相機前處理改為等比例置中的 YOLO letterbox（`114/255` padding），後處理會先移除 padding、還原來源畫面正規化座標並丟棄退化框，再執行 class-aware NMS；iOS 標籤同步顯示繁中名稱與四捨五入百分比，Android Phase A 僅接受固定 project 11 URL。

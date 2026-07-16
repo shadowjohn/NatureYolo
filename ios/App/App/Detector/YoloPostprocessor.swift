@@ -1,7 +1,12 @@
 import Foundation
 
 enum YoloPostprocessor {
-    static func parse(output: [[Float]], threshold: Float, iouThreshold: Float) -> [Detection] {
+    static func parse(
+        output: [[Float]],
+        threshold: Float,
+        iouThreshold: Float,
+        geometry: LetterboxGeometry? = nil
+    ) -> [Detection] {
         precondition(output.count >= 5)
         let candidateCount = output[0].count
         precondition(output.allSatisfy { $0.count == candidateCount })
@@ -27,14 +32,19 @@ enum YoloPostprocessor {
             let right = min(max(x + width / 2, 0), 1)
             let bottom = min(max(y + height / 2, 0), 1)
             guard left < right, top < bottom else { continue }
-            detections.append(Detection(
+            let detection = Detection(
                 left: left,
                 top: top,
                 right: right,
                 bottom: bottom,
                 classIndex: classIndex,
                 confidence: confidence
-            ))
+            )
+            if let geometry = geometry {
+                if let restored = geometry.restore(detection) { detections.append(restored) }
+            } else {
+                detections.append(detection)
+            }
         }
 
         var kept: [Detection] = []

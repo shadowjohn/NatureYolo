@@ -1,7 +1,40 @@
 package tw.gis.natureapp.detector
 
-object YoloPostprocessor {
-    fun parse(output: Array<FloatArray>, threshold: Float, iouThreshold: Float): List<Detection> {
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+internal data class LetterboxGeometry(
+    val sourceWidth: Int,
+    val sourceHeight: Int,
+    val inputSize: Int = 640,
+) {
+    init {
+        require(sourceWidth > 0 && sourceHeight > 0 && inputSize > 0)
+    }
+
+    val scale = min(inputSize.toFloat() / sourceWidth, inputSize.toFloat() / sourceHeight)
+    val contentWidth = (sourceWidth * scale).roundToInt().coerceIn(1, inputSize)
+    val contentHeight = (sourceHeight * scale).roundToInt().coerceIn(1, inputSize)
+    val padLeft = (inputSize - contentWidth) / 2
+    val padTop = (inputSize - contentHeight) / 2
+
+    fun restore(detection: Detection): Detection? {
+        val left = ((detection.left * inputSize - padLeft) / contentWidth).coerceIn(0f, 1f)
+        val top = ((detection.top * inputSize - padTop) / contentHeight).coerceIn(0f, 1f)
+        val right = ((detection.right * inputSize - padLeft) / contentWidth).coerceIn(0f, 1f)
+        val bottom = ((detection.bottom * inputSize - padTop) / contentHeight).coerceIn(0f, 1f)
+        if (left >= right || top >= bottom) return null
+        return detection.copy(left = left, top = top, right = right, bottom = bottom)
+    }
+}
+
+internal object YoloPostprocessor {
+    fun parse(
+        output: Array<FloatArray>,
+        threshold: Float,
+        iouThreshold: Float,
+        geometry: LetterboxGeometry? = null,
+    ): List<Detection> {
         require(output.size >= 5)
         val candidateCount = output.first().size
         val classCount = output.size - 4
@@ -30,7 +63,10 @@ object YoloPostprocessor {
             val right = (x + width / 2f).coerceIn(0f, 1f)
             val bottom = (y + height / 2f).coerceIn(0f, 1f)
             if (left >= right || top >= bottom) continue
-            detections += Detection(left, top, right, bottom, classIndex, confidence)
+            val detection = Detection(left, top, right, bottom, classIndex, confidence)
+            val restored = geometry?.restore(detection)
+            if (geometry != null && restored == null) continue
+            detections += restored ?: detection
         }
 
         val kept = ArrayList<Detection>()

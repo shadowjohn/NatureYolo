@@ -23,6 +23,7 @@ final class YoloDetector {
     private static let outputChannels = 84
     private static let candidateCount = 8400
     private static let iouThreshold: Float = 0.45
+    private static let padValue = Float(114) / 255
 
     let labels: [String]
 
@@ -66,7 +67,7 @@ final class YoloDetector {
         lock.lock()
         defer { lock.unlock() }
 
-        try fillInput(from: pixelBuffer)
+        let geometry = try fillInput(from: pixelBuffer)
         let outputValue = try Self.run(session: session, inputData: inputData)
         let output: [[Float]] = try withExtendedLifetime(outputValue) {
             let outputData = try outputValue.tensorData()
@@ -81,7 +82,8 @@ final class YoloDetector {
         return YoloPostprocessor.parse(
             output: output,
             threshold: confidenceThreshold,
-            iouThreshold: Self.iouThreshold
+            iouThreshold: Self.iouThreshold,
+            geometry: geometry
         )
     }
 
@@ -110,7 +112,7 @@ final class YoloDetector {
         return outputValue
     }
 
-    private func fillInput(from pixelBuffer: CVPixelBuffer) throws {
+    private func fillInput(from pixelBuffer: CVPixelBuffer) throws -> LetterboxGeometry {
         guard CVPixelBufferGetPixelFormatType(pixelBuffer) == kCVPixelFormatType_32BGRA else {
             throw YoloDetectorError.invalidPixelBuffer
         }
@@ -125,6 +127,7 @@ final class YoloDetector {
 
         let sourceWidth = CVPixelBufferGetWidth(pixelBuffer)
         let sourceHeight = CVPixelBufferGetHeight(pixelBuffer)
+        let geometry = LetterboxGeometry(sourceWidth: sourceWidth, sourceHeight: sourceHeight)
         let rowBytes = CVPixelBufferGetBytesPerRow(pixelBuffer)
         let bytes = baseAddress.assumingMemoryBound(to: UInt8.self)
         let inputFloats = inputData.mutableBytes.bindMemory(
@@ -132,19 +135,23 @@ final class YoloDetector {
             capacity: Self.inputFloatCount
         )
         let planeSize = Self.inputSize * Self.inputSize
+        for index in 0..<Self.inputFloatCount {
+            inputFloats[index] = Self.padValue
+        }
 
         // ponytail: nearest-neighbor resize is the Phase A ceiling; replace only if device profiling justifies vImage.
-        for y in 0..<Self.inputSize {
-            let sourceY = y * sourceHeight / Self.inputSize
+        for y in 0..<geometry.contentHeight {
+            let sourceY = y * sourceHeight / geometry.contentHeight
             let row = bytes.advanced(by: sourceY * rowBytes)
-            for x in 0..<Self.inputSize {
-                let sourceX = x * sourceWidth / Self.inputSize
+            for x in 0..<geometry.contentWidth {
+                let sourceX = x * sourceWidth / geometry.contentWidth
                 let pixel = row.advanced(by: sourceX * 4)
-                let destination = y * Self.inputSize + x
+                let destination = (y + geometry.padTop) * Self.inputSize + x + geometry.padLeft
                 inputFloats[destination] = Float(pixel[2]) / 255
                 inputFloats[planeSize + destination] = Float(pixel[1]) / 255
                 inputFloats[2 * planeSize + destination] = Float(pixel[0]) / 255
             }
         }
+        return geometry
     }
 }

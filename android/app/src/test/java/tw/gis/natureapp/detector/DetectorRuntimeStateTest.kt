@@ -17,6 +17,18 @@ import org.junit.Test
 
 class DetectorRuntimeStateTest {
     @Test
+    fun phaseAModelUrlMustMatchProject11Exactly() {
+        assertEquals(
+            "https://3wa.tw/myyolo/?mode=downloadONNX&project_id=11",
+            PHASE_A_MODEL_URL,
+        )
+        validatePhaseAModelUrl(PHASE_A_MODEL_URL)
+        assertFailsWith<IllegalArgumentException> {
+            validatePhaseAModelUrl("https://example.test/model.onnx")
+        }
+    }
+
+    @Test
     fun pendingInstallUsesLatestThreshold() {
         val state = DetectorConfigState()
         val first = state.begin(config(.25f))

@@ -19,6 +19,12 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal const val PHASE_A_MODEL_URL = "https://3wa.tw/myyolo/?mode=downloadONNX&project_id=11"
+
+internal fun validatePhaseAModelUrl(url: String) {
+    require(url == PHASE_A_MODEL_URL) { "不支援的模型網址" }
+}
+
 internal data class DetectorStartConfig(
     val modelUrl: String,
     val modelFilename: String,
@@ -296,7 +302,7 @@ class NatureDetectorPlugin : Plugin() {
         val filename = requireNotNull(call.getString("modelFilename")) { "缺少模型檔名" }
         val labels = requireNotNull(call.getArray("labels")) { "缺少模型標籤" }.toList<String>()
         val threshold = requireNotNull(call.getFloat("threshold")) { "缺少信心度" }
-        require(url.startsWith("https://")) { "模型網址必須使用 HTTPS" }
+        validatePhaseAModelUrl(url)
         require(filename == MODEL_FILENAME) { "不支援的模型檔名" }
         require(labels.size == 80 && labels.all { it.isNotBlank() }) { "模型標籤必須為 80 個非空字串" }
         require(threshold.isFinite() && threshold in .05f..0.9f) { "信心度必須介於 0.05 與 0.90" }

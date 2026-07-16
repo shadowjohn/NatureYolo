@@ -52,7 +52,10 @@ final class DetectorOverlayView: UIView {
             )
             context.stroke(box)
 
-            let text = String(format: "%@ %.2f", labels[detection.classIndex], detection.confidence)
+            let text = formatDetectionLabel(
+                name: labels[detection.classIndex],
+                confidence: detection.confidence
+            )
             let attributes: [NSAttributedString.Key: Any] = [
                 .font: UIFont.systemFont(ofSize: 15, weight: .semibold),
                 .foregroundColor: UIColor.white,
