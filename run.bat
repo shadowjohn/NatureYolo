@@ -21,7 +21,9 @@ set "JAVA_OK="
 if defined JAVA_HOME call :check_java "%JAVA_HOME%"
 if not defined JAVA_OK call :check_java "%ProgramFiles%\Android\Android Studio\jbr"
 if not defined JAVA_OK call :check_java "%LOCALAPPDATA%\Programs\Android Studio\jbr"
-if not defined JAVA_OK call :check_java "C:\Program Files\Java\jdk-22"
+if not defined JAVA_OK call :find_java "%ProgramFiles%\Java\jdk-*"
+if not defined JAVA_OK call :find_java "%ProgramFiles%\Eclipse Adoptium\jdk-*"
+if not defined JAVA_OK call :find_java "%ProgramFiles%\Microsoft\jdk-*"
 if not defined JAVA_OK (
   echo [ERROR] Java 21 or newer not found. Install Android Studio or JDK 21+.
   exit /b 1
@@ -81,4 +83,8 @@ if %JAVA_MAJOR% GEQ 21 (
   set "JAVA_HOME=%~1"
   set "JAVA_OK=1"
 )
+exit /b 0
+
+:find_java
+for /d %%J in ("%~1") do if not defined JAVA_OK call :check_java "%%~fJ"
 exit /b 0

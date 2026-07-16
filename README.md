@@ -12,7 +12,7 @@ Capacitor + Vue 3 的 Phase A 行動版即時物件辨識。Android 使用 Camer
 run.bat
 ```
 
-腳本會建置 Web、同步 Capacitor、安裝 debug APK，並啟動 `tw.gis.natureapp`。若 `adb` 不在 `PATH`，會依序檢查 `ANDROID_SDK_ROOT`、`ANDROID_HOME`、使用者預設 SDK 目錄與 `D:\Android\sdk`；Java 會優先沿用可用的 `JAVA_HOME`，否則找 Android Studio JBR 或 JDK 22。
+腳本會建置 Web、同步 Capacitor、安裝 debug APK，並啟動 `tw.gis.natureapp`。若 `adb` 不在 `PATH`，會依序檢查 `ANDROID_SDK_ROOT`、`ANDROID_HOME`、使用者預設 SDK 目錄與 `D:\Android\sdk`；Java 會優先沿用可用的 `JAVA_HOME`，否則找 Android Studio JBR 或常見安裝目錄中的 JDK 21+。
 
 ## iOS（macOS）
 
@@ -26,6 +26,7 @@ cd ios/App
 pod install
 xcodebuild -workspace App.xcworkspace -scheme App -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO build
 open App.xcworkspace
+cd ../..
 ```
 
 在 Xcode 選擇簽章 Team 與實機後執行。可另跑純 Swift 後處理自我檢查：
