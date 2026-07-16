@@ -32,6 +32,24 @@ foreach ($pattern in '%ProgramFiles%\Java\jdk-*', '%ProgramFiles%\Eclipse Adopti
   if (-not $runner.Contains($pattern)) { throw "run.bat does not search $pattern" }
 }
 if ($runner -notmatch 'call :check_java') { throw 'run.bat must validate every JDK candidate' }
+if (-not $runner.Contains('--check-java')) { throw 'run.bat must expose Java discovery for the behavior check' }
+
+$fixtureRoot = Join-Path ([IO.Path]::GetTempPath()) "NatureYolo Java $([guid]::NewGuid())"
+try {
+  foreach ($version in 17, 21) {
+    $jdk = Join-Path $fixtureRoot "jdk-$version"
+    $null = New-Item -ItemType Directory -Path (Join-Path $jdk 'bin') -Force
+    $null = New-Item -ItemType File -Path (Join-Path $jdk 'bin/java.exe') -Force
+    Set-Content -LiteralPath (Join-Path $jdk 'release') -Value "JAVA_VERSION=`"$version.0.1`"" -Encoding ascii
+  }
+  $expected = Join-Path $fixtureRoot 'jdk-21'
+  $output = & (Join-Path $root 'run.bat') --check-java (Join-Path $fixtureRoot 'jdk-*') 2>&1
+  if ($LASTEXITCODE -ne 0 -or ($output -join "`n") -notmatch [regex]::Escape($expected)) {
+    throw "run.bat did not select the simulated JDK 21 from a wildcard path with spaces:`n$output"
+  }
+} finally {
+  Remove-Item -LiteralPath $fixtureRoot -Recurse -Force -ErrorAction SilentlyContinue
+}
 
 $readme = Get-Content -Raw (Join-Path $root 'README.md')
 if ($readme -notmatch 'cd ios/App[\s\S]*?cd \.\./\.\.[\s\S]*?swiftc ios/Checks/') {

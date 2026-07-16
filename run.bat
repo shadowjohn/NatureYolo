@@ -2,6 +2,7 @@
 chcp 65001 >nul
 setlocal EnableExtensions
 cd /d "%~dp0"
+if /i "%~1"=="--check-java" goto check_java_only
 
 where adb >nul 2>nul
 if errorlevel 1 if defined ANDROID_SDK_ROOT call :add_adb "%ANDROID_SDK_ROOT%"
@@ -60,6 +61,17 @@ if errorlevel 1 exit /b 1
 echo [OK] 物種辨識 is running on %DEVICE%.
 exit /b 0
 
+:check_java_only
+set "JAVA_OK="
+call :find_java "%~2"
+if defined JAVA_OK goto java_found
+echo [ERROR] Java 21 or newer not found in %~2.
+exit /b 1
+
+:java_found
+echo [OK] Java %JAVA_VERSION% at %JAVA_HOME%.
+exit /b 0
+
 :add_adb
 if exist "%~1\platform-tools\adb.exe" (
   set "ANDROID_SDK_ROOT=%~1"
@@ -86,5 +98,5 @@ if %JAVA_MAJOR% GEQ 21 (
 exit /b 0
 
 :find_java
-for /d %%J in ("%~1") do if not defined JAVA_OK call :check_java "%%~fJ"
+for /f "delims=" %%J in ('dir /b /ad "%~1" 2^>nul') do if not defined JAVA_OK call :check_java "%~dp1%%J"
 exit /b 0

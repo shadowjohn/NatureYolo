@@ -48,3 +48,4 @@
 - `run.bat` 已在 V2302（Android 15）實機成功安裝並啟動 `tw.gis.natureapp`；App 程序存活且無近期 AndroidRuntime crash，首次相機權限提示保留給使用者操作。
 - 實機框選縮在左上角的根因是 project 11 ONNX 已輸出 `0...1` 正規化 xywh，Android/iOS 後處理卻又除以 `640`；兩端已改為直接換算 corners 並限制在 `0...1`，以實際模型候選座標加入回歸檢查。
 - Android adaptive icon 改用正確的 108dp 密度資產且移除重複 inset；`run.bat` 可搜尋常見廠牌的任意 JDK 21+，README 的 Swift 自我檢查也會先回到專案根目錄。
+- Windows `for /d` 不會展開被雙引號包住的 wildcard；JDK 搜尋改用 `dir /b /ad` 列舉含空白路徑，並以模擬 JDK 17/21 的行為檢查避免回歸。
