@@ -53,6 +53,11 @@ class DetectorOverlayView(context: Context) : View(context) {
         postInvalidateOnAnimation()
     }
 
+    fun clear() {
+        frame = Frame(emptyList(), emptyList(), 640, 640)
+        postInvalidateOnAnimation()
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val latest = frame

@@ -26,3 +26,7 @@
 - project 11 模型固定驗證 `10788809` bytes，下載先寫 `.part`、用臨時 ONNX session 驗證，再以原子替換保存；失敗只移除暫存檔並保留既有模型。
 - CameraX 內建 `ImageProxy.toBitmap()` 負責 YUV row/pixel stride，再套用已測試的 frame rotation；BBox 依 PreviewView 的 center-crop 對應來源畫面比例。
 - 本機已通過 Web build/test、Capacitor Android sync、Android unit tests 與 debug APK 組建；此環境找不到 adb，實機權限、相機、下載與即時框選仍待 Android 10+ 裝置驗收。
+- Android gate 修正：模型安裝以同步 generation state 取得最新信心門檻，較舊的非同步 start/download 不再覆蓋新設定；threshold 更新與 detector 安裝皆序列化在同一 inference executor。
+- 推論轉檔、executor 或 ONNX 失敗時會清除舊框、只送出一次 `state:error` 並停止後續推論；重新 start 或安裝新 detector 才 reset，camera preview 繼續保留。
+- CameraX Preview/Analysis 改由同一 `UseCaseGroup` 與 `PreviewView.viewPort` 綁定，Analysis 先套用 `ImageProxy.cropRect` 再旋轉；背景回前景也會重新檢查 CAMERA 權限。
+- 模型檔名明確拒絕 `.` / `..`，原子保存失敗測試改為驗證實際例外；Android lint 的相機 feature 與 manifest 順序錯誤一併修正。

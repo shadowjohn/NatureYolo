@@ -18,29 +18,61 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal data class DetectorStartConfig(
+    val modelUrl: String,
+    val modelFilename: String,
+    val labels: List<String>,
+    val threshold: Float,
+)
+
+internal data class DetectorConfigSnapshot(val generation: Long, val config: DetectorStartConfig)
+
+internal class DetectorConfigState {
+    private var generation = 0L
+    private var config: DetectorStartConfig? = null
+
+    @Synchronized
+    fun begin(next: DetectorStartConfig): DetectorConfigSnapshot {
+        generation += 1
+        config = next
+        return DetectorConfigSnapshot(generation, next)
+    }
+
+    @Synchronized
+    fun current(): DetectorConfigSnapshot? = config?.let { DetectorConfigSnapshot(generation, it) }
+
+    @Synchronized
+    fun current(expectedGeneration: Long): DetectorStartConfig? = config?.takeIf { generation == expectedGeneration }
+
+    @Synchronized
+    fun setThreshold(value: Float): DetectorConfigSnapshot? {
+        val updated = config?.copy(threshold = value) ?: return null
+        config = updated
+        return DetectorConfigSnapshot(generation, updated)
+    }
+}
+
 @CapacitorPlugin(
     name = "NatureDetector",
     permissions = [Permission(alias = "camera", strings = [Manifest.permission.CAMERA])],
 )
 class NatureDetectorPlugin : Plugin() {
-    private data class Config(
-        val modelUrl: String,
-        val modelFilename: String,
-        val labels: List<String>,
-        val threshold: Float,
-    )
-
     private lateinit var cameraView: DetectorCameraView
     private lateinit var modelStore: ModelStore
     private val ioExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val downloadRunning = AtomicBoolean(false)
     private val returningFromSettings = AtomicBoolean(false)
-    @Volatile private var config: Config? = null
+    private val config = DetectorConfigState()
 
     override fun load() {
         modelStore = ModelStore(context)
         activity.runOnUiThread {
-            cameraView = DetectorCameraView(activity, activity) { emitState("error", it) }
+            cameraView = DetectorCameraView(
+                activity,
+                activity,
+                onCameraError = { emitState("error", it) },
+                onPermissionDenied = { emitPermissionDenied() },
+            )
             val webView = bridge.webView
             val parent = webView.parent as ViewGroup
             parent.addView(cameraView, parent.indexOfChild(webView), ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -57,9 +89,10 @@ class NatureDetectorPlugin : Plugin() {
             call.reject(error.message ?: "啟動參數無效", error)
             return
         }
-        config = parsed
+        val request = config.begin(parsed)
+        call.data.put(CONFIG_GENERATION, request.generation)
         if (getPermissionState("camera") == PermissionState.GRANTED) {
-            completeStart(call)
+            completeStart(call, request.generation)
         } else {
             requestPermissionForAlias("camera", call, "cameraPermissionResult")
         }
@@ -67,21 +100,30 @@ class NatureDetectorPlugin : Plugin() {
 
     @PermissionCallback
     private fun cameraPermissionResult(call: PluginCall) {
+        val generation = call.getLong(CONFIG_GENERATION) ?: run {
+            call.reject("啟動狀態遺失")
+            return
+        }
+        if (config.current(generation) == null) {
+            call.reject("辨識設定已更新")
+            return
+        }
         if (getPermissionState("camera") == PermissionState.GRANTED) {
-            completeStart(call)
+            completeStart(call, generation)
         } else {
-            emitState("permission-denied", "需要相機權限才能即時辨識")
+            emitPermissionDenied()
             call.resolve(JSObject().put("modelReady", false))
         }
     }
 
     @PluginMethod
     fun downloadModel(call: PluginCall) {
-        val active = config
-        if (active == null) {
+        val request = config.current()
+        if (request == null) {
             call.reject("請先啟動辨識器")
             return
         }
+        val active = request.config
         if (!downloadRunning.compareAndSet(false, true)) {
             call.reject("模型正在下載中")
             return
@@ -101,16 +143,37 @@ class NatureDetectorPlugin : Plugin() {
                         .put("percent", received * 100.0 / total)
                     activity.runOnUiThread { notifyListeners("downloadProgress", event) }
                 }
-                val detector = YoloDetector(file.absolutePath, active.labels, active.threshold)
+                val latest = config.current(request.generation)
+                if (latest == null) {
+                    downloadRunning.set(false)
+                    call.reject("辨識設定已更新")
+                    return@execute
+                }
+                val detector = YoloDetector(file.absolutePath, latest.labels, latest.threshold)
                 activity.runOnUiThread {
-                    cameraView.replaceDetector(detector) {
-                        emitState("model-ready")
+                    cameraView.replaceDetector(
+                        detector,
+                        prepare = { candidate ->
+                            val current = config.current(request.generation) ?: return@replaceDetector false
+                            candidate.threshold = current.threshold
+                            true
+                        },
+                    ) { installed ->
                         downloadRunning.set(false)
-                        call.resolve()
+                        if (installed) {
+                            emitState("model-ready")
+                            call.resolve()
+                        } else {
+                            call.reject("辨識設定已更新")
+                        }
                     }
                 }
             } catch (error: Throwable) {
                 downloadRunning.set(false)
+                if (config.current(request.generation) == null) {
+                    call.reject("辨識設定已更新")
+                    return@execute
+                }
                 val message = error.message ?: "模型下載失敗"
                 emitState("error", message)
                 call.reject(message, error as? Exception)
@@ -125,10 +188,12 @@ class NatureDetectorPlugin : Plugin() {
             call.reject("信心度必須介於 0.05 與 0.90")
             return
         }
-        config = config?.copy(threshold = value)
+        if (config.setThreshold(value) == null) {
+            call.reject("請先啟動辨識器")
+            return
+        }
         activity.runOnUiThread {
-            cameraView.setThreshold(value)
-            call.resolve()
+            cameraView.setThreshold(value) { call.resolve() }
         }
     }
 
@@ -144,9 +209,11 @@ class NatureDetectorPlugin : Plugin() {
 
     override fun handleOnResume() {
         super.handleOnResume()
-        if (::cameraView.isInitialized && config != null && getPermissionState("camera") == PermissionState.GRANTED) {
-            activity.runOnUiThread { cameraView.startCamera() }
-            if (returningFromSettings.compareAndSet(true, false)) resumeAfterSettings()
+        if (::cameraView.isInitialized && config.current() != null) {
+            activity.runOnUiThread { cameraView.startCamera(resetInferenceError = false) }
+            if (getPermissionState("camera") == PermissionState.GRANTED && returningFromSettings.compareAndSet(true, false)) {
+                resumeAfterSettings()
+            }
         }
     }
 
@@ -156,8 +223,8 @@ class NatureDetectorPlugin : Plugin() {
         super.handleOnDestroy()
     }
 
-    private fun completeStart(call: PluginCall) {
-        val active = config ?: run {
+    private fun completeStart(call: PluginCall, generation: Long) {
+        val active = config.current(generation) ?: run {
             call.reject("啟動參數遺失")
             return
         }
@@ -167,6 +234,10 @@ class NatureDetectorPlugin : Plugin() {
         }
         val file = modelStore.model(active.modelFilename)
         if (!file.isFile) {
+            if (config.current(generation) == null) {
+                call.reject("辨識設定已更新")
+                return
+            }
             emitState("model-missing")
             call.resolve(JSObject().put("modelReady", false))
             return
@@ -174,14 +245,34 @@ class NatureDetectorPlugin : Plugin() {
         ioExecutor.execute {
             try {
                 ModelStore.validateLength(EXPECTED_MODEL_LENGTH, file.length())
-                val detector = YoloDetector(file.absolutePath, active.labels, active.threshold)
+                val latest = config.current(generation)
+                if (latest == null) {
+                    call.reject("辨識設定已更新")
+                    return@execute
+                }
+                val detector = YoloDetector(file.absolutePath, latest.labels, latest.threshold)
                 activity.runOnUiThread {
-                    cameraView.replaceDetector(detector) {
-                        emitState("model-ready")
-                        call.resolve(JSObject().put("modelReady", true))
+                    cameraView.replaceDetector(
+                        detector,
+                        prepare = { candidate ->
+                            val current = config.current(generation) ?: return@replaceDetector false
+                            candidate.threshold = current.threshold
+                            true
+                        },
+                    ) { installed ->
+                        if (installed) {
+                            emitState("model-ready")
+                            call.resolve(JSObject().put("modelReady", true))
+                        } else {
+                            call.reject("辨識設定已更新")
+                        }
                     }
                 }
             } catch (error: Throwable) {
+                if (config.current(generation) == null) {
+                    call.reject("辨識設定已更新")
+                    return@execute
+                }
                 val message = error.message ?: "模型無法開啟"
                 emitState("error", message)
                 call.reject(message, error as? Exception)
@@ -189,7 +280,7 @@ class NatureDetectorPlugin : Plugin() {
         }
     }
 
-    private fun parseConfig(call: PluginCall): Config {
+    private fun parseConfig(call: PluginCall): DetectorStartConfig {
         val url = requireNotNull(call.getString("modelUrl")) { "缺少模型網址" }
         val filename = requireNotNull(call.getString("modelFilename")) { "缺少模型檔名" }
         val labels = requireNotNull(call.getArray("labels")) { "缺少模型標籤" }.toList<String>()
@@ -198,11 +289,12 @@ class NatureDetectorPlugin : Plugin() {
         require(filename == MODEL_FILENAME) { "不支援的模型檔名" }
         require(labels.size == 80 && labels.all { it.isNotBlank() }) { "模型標籤必須為 80 個非空字串" }
         require(threshold.isFinite() && threshold in .05f..0.9f) { "信心度必須介於 0.05 與 0.90" }
-        return Config(url, filename, labels, threshold)
+        return DetectorStartConfig(url, filename, labels, threshold)
     }
 
     private fun resumeAfterSettings() {
-        val active = config ?: return
+        val request = config.current() ?: return
+        val active = request.config
         emitState("camera-ready")
         val file = modelStore.model(active.modelFilename)
         if (!file.isFile) {
@@ -212,13 +304,22 @@ class NatureDetectorPlugin : Plugin() {
         ioExecutor.execute {
             try {
                 ModelStore.validateLength(EXPECTED_MODEL_LENGTH, file.length())
-                val detector = YoloDetector(file.absolutePath, active.labels, active.threshold)
+                val latest = config.current(request.generation) ?: return@execute
+                val detector = YoloDetector(file.absolutePath, latest.labels, latest.threshold)
                 activity.runOnUiThread {
-                    cameraView.replaceDetector(detector) {
-                        emitState("model-ready")
+                    cameraView.replaceDetector(
+                        detector,
+                        prepare = { candidate ->
+                            val current = config.current(request.generation) ?: return@replaceDetector false
+                            candidate.threshold = current.threshold
+                            true
+                        },
+                    ) { installed ->
+                        if (installed) emitState("model-ready")
                     }
                 }
             } catch (error: Throwable) {
+                if (config.current(request.generation) == null) return@execute
                 emitState("error", error.message ?: "模型無法開啟")
             }
         }
@@ -230,8 +331,13 @@ class NatureDetectorPlugin : Plugin() {
         activity.runOnUiThread { notifyListeners("state", event) }
     }
 
+    private fun emitPermissionDenied() {
+        emitState("permission-denied", "需要相機權限才能即時辨識")
+    }
+
     companion object {
         private const val MODEL_FILENAME = "project_11_onnx.onnx"
         private const val EXPECTED_MODEL_LENGTH = 10_788_809L
+        private const val CONFIG_GENERATION = "_natureGeneration"
     }
 }

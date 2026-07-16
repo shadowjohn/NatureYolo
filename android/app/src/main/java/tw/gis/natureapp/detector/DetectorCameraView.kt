@@ -1,6 +1,8 @@
 package tw.gis.natureapp.detector
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.util.Size
@@ -10,11 +12,14 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.UseCaseGroup
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
+import androidx.core.view.doOnAttach
+import androidx.core.view.doOnLayout
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import java.util.concurrent.ExecutorService
@@ -22,6 +27,15 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal data class FramePixels(val pixels: IntArray, val width: Int, val height: Int) {
+    fun crop(left: Int, top: Int, right: Int, bottom: Int): FramePixels {
+        require(left in 0 until right && right <= width && top in 0 until bottom && bottom <= height)
+        val croppedWidth = right - left
+        val croppedHeight = bottom - top
+        return FramePixels(IntArray(croppedWidth * croppedHeight) { index ->
+            pixels[(top + index / croppedWidth) * width + left + index % croppedWidth]
+        }, croppedWidth, croppedHeight)
+    }
+
     companion object {
         fun rotate(source: IntArray, width: Int, height: Int, degrees: Int): FramePixels {
             require(source.size == width * height)
@@ -44,10 +58,18 @@ internal data class FramePixels(val pixels: IntArray, val width: Int, val height
     }
 }
 
+internal class InferenceFailureGate {
+    private val value = AtomicBoolean(false)
+    val failed: Boolean get() = value.get()
+    fun failOnce(): Boolean = value.compareAndSet(false, true)
+    fun reset() = value.set(false)
+}
+
 class DetectorCameraView(
     context: Context,
     private val lifecycleOwner: LifecycleOwner,
     private val onCameraError: (String) -> Unit,
+    private val onPermissionDenied: () -> Unit,
 ) : FrameLayout(context), DefaultLifecycleObserver {
     private val previewView = PreviewView(context).apply {
         layoutParams = LayoutParams(MATCH_PARENT, MATCH_PARENT)
@@ -59,6 +81,9 @@ class DetectorCameraView(
     private val inferenceRunning = AtomicBoolean(false)
     private val bindRequested = AtomicBoolean(false)
     private val stopped = AtomicBoolean(false)
+    private val waitingForLayout = AtomicBoolean(false)
+    private val permissionDeniedReported = AtomicBoolean(false)
+    private val inferenceFailure = InferenceFailureGate()
     @Volatile private var detector: YoloDetector? = null
     @Volatile private var enabled = false
     private var cameraProvider: ProcessCameraProvider? = null
@@ -70,36 +95,60 @@ class DetectorCameraView(
         lifecycleOwner.lifecycle.addObserver(this)
     }
 
-    fun startCamera() {
+    fun startCamera(resetInferenceError: Boolean = true) {
         if (stopped.get()) return
+        if (resetInferenceError) {
+            inferenceFailure.reset()
+            permissionDeniedReported.set(false)
+        }
         enabled = true
         if (lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) bindCamera()
     }
 
-    fun replaceDetector(next: YoloDetector?, afterReplace: (() -> Unit)? = null) {
+    fun replaceDetector(
+        next: YoloDetector,
+        prepare: (YoloDetector) -> Boolean = { true },
+        afterReplace: ((installed: Boolean) -> Unit)? = null,
+    ) {
         if (stopped.get()) {
-            next?.close()
+            next.close()
             return
         }
         try {
             inferenceExecutor.execute {
                 if (stopped.get()) {
-                    next?.close()
+                    next.close()
+                    return@execute
+                }
+                if (!prepare(next)) {
+                    next.close()
+                    afterReplace?.let { post { it(false) } }
                     return@execute
                 }
                 val previous = detector
                 detector = next
+                inferenceFailure.reset()
                 previous?.close()
-                afterReplace?.let { post(it) }
+                afterReplace?.let { post { it(true) } }
             }
         } catch (error: RuntimeException) {
-            next?.close()
-            if (!stopped.get()) throw error
+            next.close()
+            if (!stopped.get()) {
+                onCameraError(error.message ?: "辨識器安裝失敗")
+                afterReplace?.let { post { it(false) } }
+            }
         }
     }
 
-    fun setThreshold(value: Float) {
-        detector?.threshold = value
+    fun setThreshold(value: Float, afterSet: (() -> Unit)? = null) {
+        try {
+            inferenceExecutor.execute {
+                detector?.threshold = value
+                afterSet?.let { post(it) }
+            }
+        } catch (error: RuntimeException) {
+            if (!stopped.get()) onCameraError(error.message ?: "信心度更新失敗")
+        }
     }
 
     override fun onStart(owner: LifecycleOwner) {
@@ -128,11 +177,44 @@ class DetectorCameraView(
     }
 
     private fun bindCamera() {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            enabled = false
+            reportPermissionDenied()
+            return
+        }
+        if (!previewView.isAttachedToWindow) {
+            if (waitingForLayout.compareAndSet(false, true)) {
+                previewView.doOnAttach {
+                    waitingForLayout.set(false)
+                    bindCamera()
+                }
+            }
+            return
+        }
+        if (!previewView.isLaidOut) {
+            if (waitingForLayout.compareAndSet(false, true)) {
+                previewView.doOnLayout {
+                    waitingForLayout.set(false)
+                    bindCamera()
+                }
+            }
+            return
+        }
+        val viewPort = previewView.viewPort ?: run {
+            onCameraError("相機預覽尚未完成配置")
+            return
+        }
         if (!bindRequested.compareAndSet(false, true)) return
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
             try {
                 if (!enabled || !lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) return@addListener
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                    enabled = false
+                    reportPermissionDenied()
+                    return@addListener
+                }
+                permissionDeniedReported.set(false)
                 val provider = future.get()
                 cameraProvider = provider
                 val resolution = ResolutionSelector.Builder()
@@ -148,7 +230,15 @@ class DetectorCameraView(
                     .build()
                     .also { it.setAnalyzer(analysisExecutor, ::analyze) }
                 provider.unbindAll()
-                provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                val group = UseCaseGroup.Builder()
+                    .setViewPort(viewPort)
+                    .addUseCase(preview)
+                    .addUseCase(analysis)
+                    .build()
+                provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, group)
+            } catch (_: SecurityException) {
+                enabled = false
+                reportPermissionDenied()
             } catch (error: Throwable) {
                 onCameraError(error.message ?: "相機啟動失敗")
             } finally {
@@ -159,6 +249,7 @@ class DetectorCameraView(
 
     private fun analyze(image: ImageProxy) {
         try {
+            if (inferenceFailure.failed) return
             if (!inferenceRunning.compareAndSet(false, true)) return
             if (detector == null) {
                 inferenceRunning.set(false)
@@ -173,6 +264,8 @@ class DetectorCameraView(
                         val sourceWidth = bitmap.width
                         val sourceHeight = bitmap.height
                         overlay.post { overlay.show(detections, current.labels, sourceWidth, sourceHeight) }
+                    } catch (error: Throwable) {
+                        reportInferenceFailure(error)
                     } finally {
                         bitmap.recycle()
                         inferenceRunning.set(false)
@@ -180,23 +273,41 @@ class DetectorCameraView(
                 }
             } catch (error: RuntimeException) {
                 bitmap.recycle()
+                reportInferenceFailure(error)
                 throw error
             }
         } catch (error: Throwable) {
             inferenceRunning.set(false)
+            reportInferenceFailure(error)
         } finally {
             image.close()
         }
     }
 
     private fun ImageProxy.toRotatedBitmap(): Bitmap {
-        // CameraX handles YUV rowStride/pixelStride; only the display rotation remains here.
+        // CameraX handles YUV rowStride/pixelStride; ViewPort supplies the shared cropRect.
         val raw = toBitmap()
-        if (imageInfo.rotationDegrees == 0) return raw
-        val argb = IntArray(raw.width * raw.height)
-        raw.getPixels(argb, 0, raw.width, 0, 0, raw.width, raw.height)
-        val rotated = FramePixels.rotate(argb, raw.width, raw.height, imageInfo.rotationDegrees)
-        raw.recycle()
+        val cropped = try {
+            val argb = IntArray(raw.width * raw.height)
+            raw.getPixels(argb, 0, raw.width, 0, 0, raw.width, raw.height)
+            val rect = cropRect
+            FramePixels(argb, raw.width, raw.height).crop(rect.left, rect.top, rect.right, rect.bottom)
+        } finally {
+            raw.recycle()
+        }
+        val rotated = FramePixels.rotate(cropped.pixels, cropped.width, cropped.height, imageInfo.rotationDegrees)
         return Bitmap.createBitmap(rotated.pixels, rotated.width, rotated.height, Bitmap.Config.ARGB_8888)
+    }
+
+    private fun reportInferenceFailure(error: Throwable) {
+        if (!inferenceFailure.failOnce()) return
+        post {
+            overlay.clear()
+            onCameraError(error.message ?: "即時辨識失敗")
+        }
+    }
+
+    private fun reportPermissionDenied() {
+        if (permissionDeniedReported.compareAndSet(false, true)) onPermissionDenied()
     }
 }

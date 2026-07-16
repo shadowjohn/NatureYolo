@@ -13,7 +13,7 @@ import javax.net.ssl.HttpsURLConnection
 class ModelStore(context: Context) {
     private val directory = File(context.filesDir, "models").apply { mkdirs() }
 
-    fun model(filename: String): File = File(directory, safeFilename(filename))
+    fun model(filename: String): File = File(directory, validateFilename(filename))
 
     fun download(
         url: String,
@@ -82,8 +82,10 @@ class ModelStore(context: Context) {
             }
         }
 
-        private fun safeFilename(filename: String): String {
-            if (filename.isBlank() || File(filename).name != filename) throw IOException("模型檔名無效")
+        internal fun validateFilename(filename: String): String {
+            if (filename.isBlank() || filename == "." || filename == ".." || File(filename).name != filename) {
+                throw IOException("模型檔名無效")
+            }
             return filename
         }
     }

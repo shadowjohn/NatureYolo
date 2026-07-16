@@ -2,6 +2,7 @@ package tw.gis.natureapp.detector
 
 import java.io.IOException
 import kotlin.io.path.createTempDirectory
+import kotlin.test.assertFailsWith
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -18,16 +19,23 @@ class ModelStoreTest {
         val directory = createTempDirectory("nature-yolo-test").toFile()
         val final = directory.resolve("model.onnx").apply { writeText("working") }
 
-        runCatching {
+        val error = assertFailsWith<IOException> {
             ModelStore.replaceAtomically(final) { part ->
                 part.writeText("broken")
                 throw IOException("invalid model")
             }
         }
 
+        assertEquals("invalid model", error.message)
         assertEquals("working", final.readText())
         assertTrue(!directory.resolve("model.onnx.part").exists())
         directory.deleteRecursively()
+    }
+
+    @Test
+    fun rejectsDotPathSegmentsAsModelFilenames() {
+        assertFailsWith<IOException> { ModelStore.validateFilename(".") }
+        assertFailsWith<IOException> { ModelStore.validateFilename("..") }
     }
 
     @Test
@@ -55,6 +63,24 @@ class ModelStoreTest {
         assertEquals(60f, mapped.left, .001f)
         assertEquals(480f, mapped.top, .001f)
         assertEquals(1020f, mapped.right, .001f)
+        assertEquals(1440f, mapped.bottom, .001f)
+    }
+
+    @Test
+    fun cropsNonFullImageBeforeRotation() {
+        val source = FramePixels(IntArray(12) { it + 1 }, width = 4, height = 3)
+        val cropped = source.crop(left = 1, top = 1, right = 4, bottom = 3)
+
+        assertEquals(3, cropped.width)
+        assertEquals(2, cropped.height)
+        assertArrayEquals(intArrayOf(6, 7, 8, 10, 11, 12), cropped.pixels)
+        val rotated = FramePixels.rotate(cropped.pixels, cropped.width, cropped.height, 90)
+        assertArrayEquals(intArrayOf(10, 6, 11, 7, 12, 8), rotated.pixels)
+
+        val mapped = OverlayMapping.map(.25f, .25f, .75f, .75f, rotated.width, rotated.height, 1080, 1920)
+        assertEquals(220f, mapped.left, .001f)
+        assertEquals(480f, mapped.top, .001f)
+        assertEquals(860f, mapped.right, .001f)
         assertEquals(1440f, mapped.bottom, .001f)
     }
 }
