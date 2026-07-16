@@ -69,6 +69,7 @@ async function changeThreshold(event: Event) {
 }
 
 onMounted(() => {
+  const splashStartedAt = performance.now()
   void keepListener(NatureDetector.addListener('state', (event: StateEvent) => {
     state.value = event.state
     message.value = event.message ?? ''
@@ -76,7 +77,8 @@ onMounted(() => {
   void keepListener(NatureDetector.addListener('downloadProgress', (event: ProgressEvent) => {
     percent.value = Math.round(event.percent)
   }))
-  splashTimer = window.setTimeout(() => void finishSplash(), 2000)
+  const remaining = Math.max(0, 2000 - (performance.now() - splashStartedAt))
+  splashTimer = window.setTimeout(() => void finishSplash(), remaining)
 })
 
 onBeforeUnmount(() => {

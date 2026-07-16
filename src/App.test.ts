@@ -58,6 +58,23 @@ beforeEach(() => {
 })
 
 describe('App', () => {
+  it('counts listener setup time toward the two-second splash', async () => {
+    mocks.listenerHandle.mockImplementationOnce(async () => {
+      vi.advanceTimersByTime(500)
+      return { remove: mocks.stateRemove }
+    })
+    const wrapper = mount(App)
+
+    await vi.advanceTimersByTimeAsync(1499)
+    expect(mocks.start).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="splash"]').exists()).toBe(false)
+    expect(mocks.start).toHaveBeenCalledOnce()
+    wrapper.unmount()
+  })
+
   it('waits two seconds before starting the fixed model with the saved threshold', async () => {
     mocks.preferencesGet.mockResolvedValueOnce({ value: '0.40' })
     const wrapper = mount(App)

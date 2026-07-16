@@ -42,3 +42,7 @@
 - iOS review 修正：Debug xcconfig 以 optional include 串接 CocoaPods、Phase A 僅接受固定 project 11 HTTPS URL；所有非同步模型結果會在主執行緒以 generation lock 原子確認後才通知或完成 call。
 - iOS ModelStore 先取得下載 ownership 才清 `.part`，完成後會 invalidate URLSession；cancel 會清理當次暫存並恰好完成一次 pending callback，避免 busy 下載互刪與 delegate cycle。
 - iOS 第二輪 race 修正：threshold callback 也必須通過目前 generation 才能完成；模型檔案只會在 task ownership lock 內短暫重驗並 commit，cancel-first 的舊 delegate 不再能建立 `.part` 或替換 final。
+- Phase A 已套用核准的 Splash 與 App icon；Web Splash 從元件建立起至少顯示 2 秒，listener 初始化耗時也計入總時間。
+- 新增 Windows `run.bat`：自動尋找 adb 與 Java 21+、建置、同步、安裝並啟動已授權的 Android 實機。
+- Android adaptive icon 也使用品牌圖，不再沿用 Capacitor 預設前景；資產產生限定 Android/iOS，未保留 PWA 或暫存 alias。
+- `run.bat` 已在 V2302（Android 15）實機成功安裝並啟動 `tw.gis.natureapp`；App 程序存活且無近期 AndroidRuntime crash，首次相機權限提示保留給使用者操作。
