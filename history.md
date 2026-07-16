@@ -39,3 +39,5 @@
 - iOS 已完成 `NatureDetector` 原生 bridge、後鏡頭 AVFoundation 預覽、BGRA 單序列推論與原生紅框；只在相機權限尚未決定時詢問，背景停止、回前景重新檢查權限。
 - iOS 模型下載固定驗證 HTTPS、HTTP 200 與 `10788809` bytes，先以暫存 `YoloDetector` 驗證，再用 `replaceItemAt`／首次 `moveItem` 保存；失敗只刪 `.part` 並保留舊模型。
 - iOS 靜態契約、plist、Xcode project parser 與 Web 21 項測試已通過；Windows 無 Swift/Xcode，仍待 macOS 跑 pure Swift self-check、`pod install`、`xcodebuild` 與 iOS 15+ 實機驗收。
+- iOS review 修正：Debug xcconfig 以 optional include 串接 CocoaPods、Phase A 僅接受固定 project 11 HTTPS URL；所有非同步模型結果會在主執行緒以 generation lock 原子確認後才通知或完成 call。
+- iOS ModelStore 先取得下載 ownership 才清 `.part`，完成後會 invalidate URLSession；cancel 會清理當次暫存並恰好完成一次 pending callback，避免 busy 下載互刪與 delegate cycle。

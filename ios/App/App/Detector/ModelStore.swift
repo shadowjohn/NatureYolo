@@ -39,7 +39,7 @@ final class ModelStore: NSObject, URLSessionDownloadDelegate {
     typealias Completion = (Result<URL, Error>) -> Void
 
     private struct Download {
-        let taskIdentifier: Int
+        let task: URLSessionDownloadTask
         let partURL: URL
         let finalURL: URL
         let labels: [String]
@@ -50,7 +50,11 @@ final class ModelStore: NSObject, URLSessionDownloadDelegate {
     private let fileManager = FileManager.default
     private let lock = NSLock()
     private var download: Download?
-    private lazy var session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: nil)
+    private var session: URLSession?
+
+    deinit {
+        cancel()
+    }
 
     func modelURL(filename: String) throws -> URL {
         guard !filename.isEmpty,
@@ -79,25 +83,40 @@ final class ModelStore: NSObject, URLSessionDownloadDelegate {
         guard url.scheme?.lowercased() == "https" else { throw ModelStoreError.invalidURL }
         let finalURL = try modelURL(filename: filename)
         let partURL = finalURL.appendingPathExtension("part")
-        try? fileManager.removeItem(at: partURL)
 
-        let task = session.downloadTask(with: url)
         lock.lock()
         guard download == nil else {
             lock.unlock()
-            task.cancel()
             throw ModelStoreError.busy
         }
+        let activeSession = session ?? URLSession(configuration: .ephemeral, delegate: self, delegateQueue: nil)
+        session = activeSession
+        let task = activeSession.downloadTask(with: url)
         download = Download(
-            taskIdentifier: task.taskIdentifier,
+            task: task,
             partURL: partURL,
             finalURL: finalURL,
             labels: labels,
             progress: progress,
             completion: completion
         )
+        try? fileManager.removeItem(at: partURL)
         lock.unlock()
         task.resume()
+    }
+
+    func cancel() {
+        lock.lock()
+        let active = download
+        let activeSession = session
+        download = nil
+        session = nil
+        lock.unlock()
+
+        active?.task.cancel()
+        if let partURL = active?.partURL { try? fileManager.removeItem(at: partURL) }
+        activeSession?.invalidateAndCancel()
+        active?.completion(.failure(CancellationError()))
     }
 
     func urlSession(
@@ -107,7 +126,7 @@ final class ModelStore: NSObject, URLSessionDownloadDelegate {
         totalBytesWritten: Int64,
         totalBytesExpectedToWrite: Int64
     ) {
-        guard let active = activeDownload(for: downloadTask.taskIdentifier),
+        guard let active = activeDownload(for: downloadTask),
               totalBytesExpectedToWrite == ModelDownloadPolicy.expectedLength else { return }
         active.progress(totalBytesWritten, totalBytesExpectedToWrite)
     }
@@ -117,7 +136,7 @@ final class ModelStore: NSObject, URLSessionDownloadDelegate {
         downloadTask: URLSessionDownloadTask,
         didFinishDownloadingTo location: URL
     ) {
-        guard let active = activeDownload(for: downloadTask.taskIdentifier) else { return }
+        guard let active = activeDownload(for: downloadTask) else { return }
         do {
             guard let response = downloadTask.response as? HTTPURLResponse,
                   response.url?.scheme?.lowercased() == "https" else {
@@ -140,10 +159,10 @@ final class ModelStore: NSObject, URLSessionDownloadDelegate {
             } else {
                 try fileManager.moveItem(at: active.partURL, to: active.finalURL)
             }
-            finish(taskIdentifier: downloadTask.taskIdentifier, result: .success(active.finalURL))
+            finish(task: downloadTask, result: .success(active.finalURL))
         } catch {
             try? fileManager.removeItem(at: active.partURL)
-            finish(taskIdentifier: downloadTask.taskIdentifier, result: .failure(error))
+            finish(task: downloadTask, result: .failure(error))
         }
     }
 
@@ -153,27 +172,30 @@ final class ModelStore: NSObject, URLSessionDownloadDelegate {
         didCompleteWithError error: Error?
     ) {
         guard let error else { return }
-        if let active = activeDownload(for: task.taskIdentifier) {
+        if let active = activeDownload(for: task) {
             try? fileManager.removeItem(at: active.partURL)
         }
-        finish(taskIdentifier: task.taskIdentifier, result: .failure(error))
+        finish(task: task, result: .failure(error))
     }
 
-    private func activeDownload(for taskIdentifier: Int) -> Download? {
+    private func activeDownload(for task: URLSessionTask) -> Download? {
         lock.lock()
         defer { lock.unlock() }
-        return download?.taskIdentifier == taskIdentifier ? download : nil
+        return download?.task === task ? download : nil
     }
 
-    private func finish(taskIdentifier: Int, result: Result<URL, Error>) {
+    private func finish(task: URLSessionTask, result: Result<URL, Error>) {
         lock.lock()
-        guard download?.taskIdentifier == taskIdentifier else {
+        guard download?.task === task else {
             lock.unlock()
             return
         }
         let completion = download?.completion
+        let activeSession = session
         download = nil
+        session = nil
         lock.unlock()
+        activeSession?.finishTasksAndInvalidate()
         completion?(result)
     }
 }

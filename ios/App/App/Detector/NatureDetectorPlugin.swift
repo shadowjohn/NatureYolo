@@ -1,21 +1,26 @@
+import Foundation
+#if canImport(UIKit)
 import AVFoundation
 import Capacitor
 import UIKit
+#endif
 
-private struct DetectorStartConfig {
+let phaseAModelURL = "https://3wa.tw/myyolo/?mode=downloadONNX&project_id=11"
+
+struct DetectorStartConfig {
     let modelURL: URL
     let modelFilename: String
     let labels: [String]
     let threshold: Float
 }
 
-private struct DetectorConfigSnapshot {
+struct DetectorConfigSnapshot {
     let generation: Int
     let config: DetectorStartConfig
     let installed: Bool
 }
 
-private final class DetectorConfigState {
+final class DetectorConfigState {
     private let lock = NSLock()
     private var generation = 0
     private var config: DetectorStartConfig?
@@ -44,6 +49,20 @@ private final class DetectorConfigState {
     func current(_ expectedGeneration: Int) -> DetectorConfigSnapshot? {
         guard let current = current(), current.generation == expectedGeneration else { return nil }
         return current
+    }
+
+    func isCurrent(_ expectedGeneration: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return config != nil && generation == expectedGeneration
+    }
+
+    func deliverIfCurrent(_ expectedGeneration: Int, _ delivery: () -> Void) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard config != nil, generation == expectedGeneration else { return false }
+        delivery()
+        return true
     }
 
     func threshold(_ expectedGeneration: Int) -> Float? {
@@ -77,6 +96,7 @@ private final class DetectorConfigState {
     }
 }
 
+#if canImport(UIKit)
 private final class CallOnce {
     private let lock = NSLock()
     private var completed = false
@@ -148,6 +168,7 @@ public final class NatureDetectorPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     deinit {
+        modelStore.cancel()
         let view = cameraView
         onMain { view?.shutdown() }
     }
@@ -168,22 +189,21 @@ public final class NatureDetectorPlugin: CAPPlugin, CAPBridgedPlugin {
         case .authorized:
             startAuthorized(request, completion: completion)
         case .notDetermined:
-            AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
-                guard let self else { return }
-                if granted, let current = self.config.current(request.generation) {
-                    self.startAuthorized(current, completion: completion)
-                } else if self.config.current(request.generation) == nil {
-                    completion.reject(DetectorCameraError.stale.localizedDescription)
-                } else {
-                    self.onMain { self.cameraView?.stopForPermission() }
-                    self.emitPermissionDeniedOnce()
-                    completion.resolve(["modelReady": false])
+            AVCaptureDevice.requestAccess(for: .video) { [weak self, completion] granted in
+                guard let self else {
+                    completion.reject(DetectorCameraError.stopped.localizedDescription)
+                    return
+                }
+                self.onMain {
+                    if granted {
+                        self.startAuthorized(request, completion: completion)
+                    } else {
+                        self.deliverPermissionDenied(request, completion: completion)
+                    }
                 }
             }
         case .denied, .restricted:
-            onMain { [weak self] in self?.cameraView?.stopForPermission() }
-            emitPermissionDeniedOnce()
-            completion.resolve(["modelReady": false])
+            deliverPermissionDenied(request, completion: completion)
         @unknown default:
             completion.reject("無法確認相機權限")
         }
@@ -195,7 +215,8 @@ public final class NatureDetectorPlugin: CAPPlugin, CAPBridgedPlugin {
             completion.reject("請先啟動辨識器")
             return
         }
-        guard downloads.begin() else {
+        let gate = downloads
+        guard gate.begin() else {
             completion.reject(ModelStoreError.busy.localizedDescription)
             return
         }
@@ -208,31 +229,40 @@ public final class NatureDetectorPlugin: CAPPlugin, CAPBridgedPlugin {
                 labels: request.config.labels,
                 progress: { [weak self] received, total in
                     self?.onMain {
-                        self?.notifyListeners("downloadProgress", data: [
-                            "received": Double(received),
-                            "total": Double(total),
-                            "percent": Double(received) * 100 / Double(total),
-                        ])
+                        _ = self?.config.deliverIfCurrent(request.generation) {
+                            self?.notifyListeners("downloadProgress", data: [
+                                "received": Double(received),
+                                "total": Double(total),
+                                "percent": Double(received) * 100 / Double(total),
+                            ])
+                        }
                     }
                 },
-                completion: { [weak self] result in
-                    guard let self else { return }
+                completion: { [weak self, completion, gate] result in
+                    guard let self else {
+                        gate.end()
+                        completion.reject(DetectorCameraError.stopped.localizedDescription)
+                        return
+                    }
                     switch result {
                     case let .failure(error):
-                        self.downloads.end()
+                        gate.end()
                         self.rejectIfCurrent(completion, generation: request.generation, error: error)
                     case let .success(url):
                         guard self.config.current(request.generation) != nil else {
-                            self.downloads.end()
+                            gate.end()
                             completion.reject(DetectorCameraError.stale.localizedDescription)
                             return
                         }
-                        self.installModel(at: url, request: request) { installResult in
-                            self.downloads.end()
+                        self.installModel(at: url, request: request) { [weak self, completion, gate] installResult in
+                            gate.end()
+                            guard let self else {
+                                completion.reject(DetectorCameraError.stopped.localizedDescription)
+                                return
+                            }
                             switch installResult {
                             case .success:
-                                self.emitState("model-ready")
-                                completion.resolve()
+                                self.resolveDownloadIfCurrent(completion, generation: request.generation)
                             case let .failure(error):
                                 self.rejectIfCurrent(completion, generation: request.generation, error: error)
                             }
@@ -241,7 +271,7 @@ public final class NatureDetectorPlugin: CAPPlugin, CAPBridgedPlugin {
                 }
             )
         } catch {
-            downloads.end()
+            gate.end()
             rejectIfCurrent(completion, generation: request.generation, error: error)
         }
     }
@@ -282,19 +312,42 @@ public final class NatureDetectorPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     private func startAuthorized(_ request: DetectorConfigSnapshot, completion: CallOnce) {
-        resetPermissionDenied()
-        onMain { [weak self] in
-            self?.cameraView?.startCamera()
-            self?.emitState("camera-ready")
+        onMain { [weak self, completion] in
+            guard let self else {
+                completion.reject(DetectorCameraError.stopped.localizedDescription)
+                return
+            }
+            guard self.config.deliverIfCurrent(request.generation, {
+                self.resetPermissionDenied()
+                self.cameraView?.startCamera()
+                self.emitState("camera-ready")
+            }) else {
+                completion.reject(DetectorCameraError.stale.localizedDescription)
+                return
+            }
+            self.loadExistingModel(request: request) { [weak self, completion] result in
+                guard let self else {
+                    completion.reject(DetectorCameraError.stopped.localizedDescription)
+                    return
+                }
+                self.deliverLoadResult(result, request: request, completion: completion)
+            }
         }
-        loadExistingModel(request: request) { [weak self] result in
-            guard let self else { return }
-            switch result {
-            case let .success(ready):
-                self.emitState(ready ? "model-ready" : "model-missing")
-                completion.resolve(["modelReady": ready])
-            case let .failure(error):
-                self.rejectIfCurrent(completion, generation: request.generation, error: error)
+    }
+
+    private func deliverPermissionDenied(_ request: DetectorConfigSnapshot, completion: CallOnce) {
+        onMain { [weak self, completion] in
+            guard let self else {
+                completion.reject(DetectorCameraError.stopped.localizedDescription)
+                return
+            }
+            guard self.config.deliverIfCurrent(request.generation, {
+                self.cameraView?.stopForPermission()
+                self.emitPermissionDeniedOnce()
+                completion.resolve(["modelReady": false])
+            }) else {
+                completion.reject(DetectorCameraError.stale.localizedDescription)
+                return
             }
         }
     }
@@ -304,7 +357,10 @@ public final class NatureDetectorPlugin: CAPPlugin, CAPBridgedPlugin {
         completion: @escaping (Result<Bool, Error>) -> Void
     ) {
         ioQueue.async { [weak self] in
-            guard let self else { return }
+            guard let self else {
+                completion(.failure(DetectorCameraError.stopped))
+                return
+            }
             do {
                 guard self.config.current(request.generation) != nil else { throw DetectorCameraError.stale }
                 let url = try self.modelStore.modelURL(filename: request.config.modelFilename)
@@ -329,7 +385,10 @@ public final class NatureDetectorPlugin: CAPPlugin, CAPBridgedPlugin {
         completion: @escaping (Result<Void, Error>) -> Void
     ) {
         ioQueue.async { [weak self] in
-            guard let self else { return }
+            guard let self else {
+                completion(.failure(DetectorCameraError.stopped))
+                return
+            }
             do {
                 guard let latest = self.config.current(request.generation) else { throw DetectorCameraError.stale }
                 let detector = try YoloDetector(
@@ -396,10 +455,7 @@ public final class NatureDetectorPlugin: CAPPlugin, CAPBridgedPlugin {
             emitState("camera-ready")
             guard !request.installed else { return }
             loadExistingModel(request: request) { [weak self] result in
-                switch result {
-                case let .success(ready): self?.emitState(ready ? "model-ready" : "model-missing")
-                case let .failure(error): self?.emitState("error", message: error.localizedDescription)
-                }
+                self?.deliverLoadResult(result, request: request)
             }
         case .denied, .restricted:
             cameraView?.stopForPermission()
@@ -413,8 +469,8 @@ public final class NatureDetectorPlugin: CAPPlugin, CAPBridgedPlugin {
 
     private func parseConfig(_ call: CAPPluginCall) throws -> DetectorStartConfig {
         guard let modelURLString = call.getString("modelUrl"),
-              let modelURL = URL(string: modelURLString),
-              modelURL.scheme?.lowercased() == "https" else { throw ModelStoreError.invalidURL }
+              modelURLString == phaseAModelURL,
+              let modelURL = URL(string: modelURLString) else { throw ModelStoreError.invalidURL }
         guard call.getString("modelFilename") == "project_11_onnx.onnx" else {
             throw ModelStoreError.invalidFilename
         }
@@ -437,12 +493,61 @@ public final class NatureDetectorPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     private func rejectIfCurrent(_ call: CallOnce, generation: Int, error: Error) {
-        if config.current(generation) == nil {
-            call.reject(DetectorCameraError.stale.localizedDescription)
-            return
+        onMain { [weak self, call] in
+            guard let self else {
+                call.reject(DetectorCameraError.stopped.localizedDescription)
+                return
+            }
+            guard self.config.deliverIfCurrent(generation, {
+                self.emitState("error", message: error.localizedDescription)
+                call.reject(error.localizedDescription, error: error)
+            }) else {
+                call.reject(DetectorCameraError.stale.localizedDescription)
+                return
+            }
         }
-        emitState("error", message: error.localizedDescription)
-        call.reject(error.localizedDescription, error: error)
+    }
+
+    private func resolveDownloadIfCurrent(_ call: CallOnce, generation: Int) {
+        onMain { [weak self, call] in
+            guard let self else {
+                call.reject(DetectorCameraError.stopped.localizedDescription)
+                return
+            }
+            guard self.config.deliverIfCurrent(generation, {
+                self.emitState("model-ready")
+                call.resolve()
+            }) else {
+                call.reject(DetectorCameraError.stale.localizedDescription)
+                return
+            }
+        }
+    }
+
+    private func deliverLoadResult(
+        _ result: Result<Bool, Error>,
+        request: DetectorConfigSnapshot,
+        completion: CallOnce? = nil
+    ) {
+        onMain { [weak self, completion] in
+            guard let self else {
+                completion?.reject(DetectorCameraError.stopped.localizedDescription)
+                return
+            }
+            guard self.config.deliverIfCurrent(request.generation, {
+                switch result {
+                case let .success(ready):
+                    self.emitState(ready ? "model-ready" : "model-missing")
+                    completion?.resolve(["modelReady": ready])
+                case let .failure(error):
+                    self.emitState("error", message: error.localizedDescription)
+                    completion?.reject(error.localizedDescription, error: error)
+                }
+            }) else {
+                completion?.reject(DetectorCameraError.stale.localizedDescription)
+                return
+            }
+        }
     }
 
     private func emitPermissionDeniedOnce() {
@@ -479,3 +584,4 @@ final class NatureBridgeViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(NatureDetectorPlugin())
     }
 }
+#endif
