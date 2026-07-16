@@ -127,7 +127,10 @@ final class YoloDetector {
         let sourceHeight = CVPixelBufferGetHeight(pixelBuffer)
         let rowBytes = CVPixelBufferGetBytesPerRow(pixelBuffer)
         let bytes = baseAddress.assumingMemoryBound(to: UInt8.self)
-        let inputFloats = inputData.mutableBytes.assumingMemoryBound(to: Float.self)
+        let inputFloats = inputData.mutableBytes.bindMemory(
+            to: Float.self,
+            capacity: Self.inputFloatCount
+        )
         let planeSize = Self.inputSize * Self.inputSize
 
         // ponytail: nearest-neighbor resize is the Phase A ceiling; replace only if device profiling justifies vImage.
