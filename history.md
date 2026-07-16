@@ -41,3 +41,4 @@
 - iOS 靜態契約、plist、Xcode project parser 與 Web 21 項測試已通過；Windows 無 Swift/Xcode，仍待 macOS 跑 pure Swift self-check、`pod install`、`xcodebuild` 與 iOS 15+ 實機驗收。
 - iOS review 修正：Debug xcconfig 以 optional include 串接 CocoaPods、Phase A 僅接受固定 project 11 HTTPS URL；所有非同步模型結果會在主執行緒以 generation lock 原子確認後才通知或完成 call。
 - iOS ModelStore 先取得下載 ownership 才清 `.part`，完成後會 invalidate URLSession；cancel 會清理當次暫存並恰好完成一次 pending callback，避免 busy 下載互刪與 delegate cycle。
+- iOS 第二輪 race 修正：threshold callback 也必須通過目前 generation 才能完成；模型檔案只會在 task ownership lock 內短暫重驗並 commit，cancel-first 的舊 delegate 不再能建立 `.part` 或替換 final。

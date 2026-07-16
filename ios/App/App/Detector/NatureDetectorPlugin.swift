@@ -290,11 +290,12 @@ public final class NatureDetectorPlugin: CAPPlugin, CAPBridgedPlugin {
             value,
             generation: request.generation,
             isCurrent: { [weak self] in self?.config.current($0) != nil }
-        ) { result in
-            switch result {
-            case .success: completion.resolve()
-            case let .failure(error): completion.reject(error.localizedDescription, error: error)
+        ) { [weak self, completion] result in
+            guard let self else {
+                completion.reject(DetectorCameraError.stopped.localizedDescription)
+                return
             }
+            self.deliverThresholdResult(result, request: request, completion: completion)
         }
     }
 
@@ -545,6 +546,30 @@ public final class NatureDetectorPlugin: CAPPlugin, CAPBridgedPlugin {
                 }
             }) else {
                 completion?.reject(DetectorCameraError.stale.localizedDescription)
+                return
+            }
+        }
+    }
+
+    private func deliverThresholdResult(
+        _ result: Result<Void, Error>,
+        request: DetectorConfigSnapshot,
+        completion: CallOnce
+    ) {
+        onMain { [weak self, completion] in
+            guard let self else {
+                completion.reject(DetectorCameraError.stopped.localizedDescription)
+                return
+            }
+            guard self.config.deliverIfCurrent(request.generation, {
+                switch result {
+                case .success:
+                    completion.resolve()
+                case let .failure(error):
+                    completion.reject(error.localizedDescription, error: error)
+                }
+            }) else {
+                completion.reject(DetectorCameraError.stale.localizedDescription)
                 return
             }
         }

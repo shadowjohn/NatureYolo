@@ -24,6 +24,8 @@ struct Task6GenerationCheck {
         precondition(!state.deliverIfCurrent(first.generation) { delivered += 1 })
         precondition(state.deliverIfCurrent(second.generation) { delivered += 1 })
         precondition(delivered == 1)
+        precondition(!state.deliverIfCurrent(first.generation) { delivered += 1 })
+        precondition(delivered == 1)
         precondition(!state.markInstalled(first.generation))
         precondition(state.markInstalled(second.generation))
         precondition(state.threshold(second.generation) == 0.50)
