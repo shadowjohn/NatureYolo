@@ -23,8 +23,127 @@ import androidx.core.view.doOnLayout
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+
+internal sealed interface ReplacementOutcome {
+    data class Installed(val cleanupError: Throwable? = null) : ReplacementOutcome
+    data object Stale : ReplacementOutcome
+    data object Stopped : ReplacementOutcome
+    data class Failure(val error: Throwable) : ReplacementOutcome
+}
+
+internal sealed interface UpdateOutcome {
+    data object Updated : UpdateOutcome
+    data object Stale : UpdateOutcome
+    data object Stopped : UpdateOutcome
+    data class Failure(val error: Throwable) : UpdateOutcome
+}
+
+internal object DetectorRuntime {
+    fun <T : AutoCloseable> replace(
+        worker: Executor,
+        callbackExecutor: Executor,
+        stopped: () -> Boolean,
+        next: T,
+        current: () -> T?,
+        assign: (T) -> Unit,
+        commit: ((install: () -> Unit) -> Boolean),
+        completion: (ReplacementOutcome) -> Unit,
+    ) {
+        val complete = once(callbackExecutor, completion)
+        if (stopped()) {
+            complete(next.closeFailure()?.let(ReplacementOutcome::Failure) ?: ReplacementOutcome.Stopped)
+            return
+        }
+        try {
+            worker.execute {
+                if (stopped()) {
+                    complete(next.closeFailure()?.let(ReplacementOutcome::Failure) ?: ReplacementOutcome.Stopped)
+                    return@execute
+                }
+                var previous: T? = null
+                var installed = false
+                try {
+                    val committed = commit {
+                        previous = current()
+                        assign(next)
+                        installed = true
+                    }
+                    if (!committed) {
+                        if (installed) {
+                            val error = IllegalStateException("Commit installed detector but reported stale")
+                            previous.closeFailure()?.let(error::addSuppressed)
+                            complete(ReplacementOutcome.Installed(error))
+                        } else {
+                            complete(next.closeFailure()?.let(ReplacementOutcome::Failure) ?: ReplacementOutcome.Stale)
+                        }
+                    } else if (!installed) {
+                        val error = IllegalStateException("Commit completed without installing detector")
+                        next.closeFailure()?.let(error::addSuppressed)
+                        complete(ReplacementOutcome.Failure(error))
+                    } else {
+                        complete(ReplacementOutcome.Installed(previous.closeFailure()))
+                    }
+                } catch (error: Throwable) {
+                    if (installed) {
+                        previous.closeFailure()?.let(error::addSuppressed)
+                        complete(ReplacementOutcome.Installed(error))
+                    } else {
+                        next.closeFailure()?.let(error::addSuppressed)
+                        complete(ReplacementOutcome.Failure(error))
+                    }
+                }
+            }
+        } catch (error: Throwable) {
+            next.closeFailure()?.let(error::addSuppressed)
+            complete(ReplacementOutcome.Failure(error))
+        }
+    }
+
+    fun update(
+        worker: Executor,
+        callbackExecutor: Executor,
+        stopped: () -> Boolean,
+        update: () -> Unit,
+        commit: ((update: () -> Unit) -> Boolean),
+        completion: (UpdateOutcome) -> Unit,
+    ) {
+        val complete = once(callbackExecutor, completion)
+        if (stopped()) {
+            complete(UpdateOutcome.Stopped)
+            return
+        }
+        try {
+            worker.execute {
+                if (stopped()) {
+                    complete(UpdateOutcome.Stopped)
+                    return@execute
+                }
+                try {
+                    complete(if (commit(update)) UpdateOutcome.Updated else UpdateOutcome.Stale)
+                } catch (error: Throwable) {
+                    complete(UpdateOutcome.Failure(error))
+                }
+            }
+        } catch (error: Throwable) {
+            complete(UpdateOutcome.Failure(error))
+        }
+    }
+
+    private fun <T> once(executor: Executor, completion: (T) -> Unit): (T) -> Unit {
+        val completed = AtomicBoolean(false)
+        return { outcome ->
+            if (completed.compareAndSet(false, true)) executor.execute { completion(outcome) }
+        }
+    }
+
+    private fun AutoCloseable?.closeFailure(): Throwable? {
+        if (this == null) return null
+        return runCatching { close() }.exceptionOrNull()
+    }
+}
 
 internal data class FramePixels(val pixels: IntArray, val width: Int, val height: Int) {
     fun crop(left: Int, top: Int, right: Int, bottom: Int): FramePixels {
@@ -78,6 +197,7 @@ class DetectorCameraView(
     private val overlay = DetectorOverlayView(context).apply { layoutParams = LayoutParams(MATCH_PARENT, MATCH_PARENT) }
     private val analysisExecutor = Executors.newSingleThreadExecutor()
     private val inferenceExecutor = Executors.newSingleThreadExecutor()
+    private val mainExecutor: Executor = ContextCompat.getMainExecutor(context)
     private val inferenceRunning = AtomicBoolean(false)
     private val bindRequested = AtomicBoolean(false)
     private val stopped = AtomicBoolean(false)
@@ -105,50 +225,39 @@ class DetectorCameraView(
         if (lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) bindCamera()
     }
 
-    fun replaceDetector(
+    internal fun replaceDetector(
         next: YoloDetector,
-        prepare: (YoloDetector) -> Boolean = { true },
-        afterReplace: ((installed: Boolean) -> Unit)? = null,
+        commit: ((install: () -> Unit) -> Boolean),
+        completion: (ReplacementOutcome) -> Unit,
     ) {
-        if (stopped.get()) {
-            next.close()
-            return
-        }
-        try {
-            inferenceExecutor.execute {
-                if (stopped.get()) {
-                    next.close()
-                    return@execute
-                }
-                if (!prepare(next)) {
-                    next.close()
-                    afterReplace?.let { post { it(false) } }
-                    return@execute
-                }
-                val previous = detector
-                detector = next
+        DetectorRuntime.replace(
+            worker = inferenceExecutor,
+            callbackExecutor = mainExecutor,
+            stopped = stopped::get,
+            next = next,
+            current = { detector },
+            assign = {
+                detector = it
                 inferenceFailure.reset()
-                previous?.close()
-                afterReplace?.let { post { it(true) } }
-            }
-        } catch (error: RuntimeException) {
-            next.close()
-            if (!stopped.get()) {
-                onCameraError(error.message ?: "辨識器安裝失敗")
-                afterReplace?.let { post { it(false) } }
-            }
-        }
+            },
+            commit = commit,
+            completion = completion,
+        )
     }
 
-    fun setThreshold(value: Float, afterSet: (() -> Unit)? = null) {
-        try {
-            inferenceExecutor.execute {
-                detector?.threshold = value
-                afterSet?.let { post(it) }
-            }
-        } catch (error: RuntimeException) {
-            if (!stopped.get()) onCameraError(error.message ?: "信心度更新失敗")
-        }
+    internal fun setThreshold(
+        value: Float,
+        commit: ((update: () -> Unit) -> Boolean),
+        completion: (UpdateOutcome) -> Unit,
+    ) {
+        DetectorRuntime.update(
+            worker = inferenceExecutor,
+            callbackExecutor = mainExecutor,
+            stopped = stopped::get,
+            update = { detector?.threshold = value },
+            commit = commit,
+            completion = completion,
+        )
     }
 
     override fun onStart(owner: LifecycleOwner) {

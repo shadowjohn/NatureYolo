@@ -30,3 +30,5 @@
 - 推論轉檔、executor 或 ONNX 失敗時會清除舊框、只送出一次 `state:error` 並停止後續推論；重新 start 或安裝新 detector 才 reset，camera preview 繼續保留。
 - CameraX Preview/Analysis 改由同一 `UseCaseGroup` 與 `PreviewView.viewPort` 綁定，Analysis 先套用 `ImageProxy.cropRect` 再旋轉；背景回前景也會重新檢查 CAMERA 權限。
 - 模型檔名明確拒絕 `.` / `..`，原子保存失敗測試改為驗證實際例外；Android lint 的相機 feature 與 manifest 順序錯誤一併修正。
+- Android 第三輪 gate：generation 驗證與 detector/threshold 實際寫入改為同一個同步 commit；舊 start/download 在排隊、安裝後等待主執行緒 callback，或 threshold 更新期間遇到新 generation，都只會回報已被取代，不再送出舊 `model-ready`。
+- Detector replacement 與 threshold update 以內部 typed outcome 保證 stopped、executor rejection、commit/close 例外皆完成一次 callback；未取得 ownership 的新 detector 必定關閉，已安裝 detector 不會被錯誤關閉，download flag 則由 `finally` 在所有完成路徑重設。
