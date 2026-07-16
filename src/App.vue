@@ -31,6 +31,7 @@ async function finishSplash() {
   showSplash.value = false
   try {
     const saved = await Preferences.get({ key: 'confidenceThreshold' })
+    if (unmounted) return
     const savedThreshold = normalizeThreshold(saved.value)
     threshold.value = savedThreshold
     const result = await NatureDetector.start({
@@ -39,9 +40,12 @@ async function finishSplash() {
       labels: [...COCO80_ZH_TW],
       threshold: savedThreshold,
     })
-    if (result.modelReady) state.value = 'model-ready'
-    else if (state.value === 'camera-ready') state.value = 'model-missing'
+    if (unmounted) return
+    if (result.modelReady && (state.value === 'camera-ready' || state.value === 'model-missing')) {
+      state.value = 'model-ready'
+    } else if (state.value === 'camera-ready') state.value = 'model-missing'
   } catch (error) {
+    if (unmounted) return
     state.value = 'error'
     message.value = error instanceof Error ? error.message : String(error)
   }

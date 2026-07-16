@@ -99,6 +99,26 @@ describe('App', () => {
     wrapper.unmount()
   })
 
+  it.each(['permission-denied', 'error'])('does not replace a concrete %s event with model-ready', async (nativeState) => {
+    const startup = deferred<{ modelReady: boolean }>()
+    mocks.start.mockImplementationOnce(() => startup.promise)
+    const wrapper = mount(App)
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+
+    mocks.stateListener({ state: nativeState, message: '具體狀態' })
+    startup.resolve({ modelReady: true })
+    await flushPromises()
+
+    if (nativeState === 'permission-denied') {
+      expect(wrapper.get('button[data-test="settings"]').text()).toBe('前往設定')
+    } else {
+      expect(wrapper.get('button[data-test="download"]').text()).toBe('重試下載')
+      expect(wrapper.text()).toContain('具體狀態')
+    }
+    wrapper.unmount()
+  })
+
   it.each([
     ['NaN', 0.25],
     ['Infinity', 0.25],
@@ -236,6 +256,21 @@ describe('App', () => {
 
     expect(mocks.stateRemove).toHaveBeenCalledOnce()
     expect(mocks.progressRemove).toHaveBeenCalledOnce()
+    expect(mocks.start).not.toHaveBeenCalled()
+  })
+
+  it('does not start after unmount while preferences are pending', async () => {
+    const saved = deferred<{ value: string | null }>()
+    mocks.preferencesGet.mockImplementationOnce(() => saved.promise)
+    const wrapper = mount(App)
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+    expect(mocks.preferencesGet).toHaveBeenCalledOnce()
+
+    wrapper.unmount()
+    saved.resolve({ value: '0.40' })
+    await flushPromises()
+
     expect(mocks.start).not.toHaveBeenCalled()
   })
 

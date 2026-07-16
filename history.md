@@ -20,3 +20,4 @@
 - TypeScript 7 與 `vue-tsc` 目前不相容，因此鎖定 TypeScript 5.9；Capacitor 8 Android 需要 Java 21+，本機預設 `JAVA_HOME` 仍是 JDK 8，改用既有 JDK 22 驗證建置。
 - 已完成 Web/native 偵測器介面、COCO 80 類繁中標籤與相機透明 overlay；包含 2 秒品牌啟動畫面、模型下載/錯誤/權限狀態、下載進度及可保存的信心度滑桿。
 - Web 啟動狀態改以 `start()` 的 `modelReady` 回傳值兜底；信心度設定會排除非有限值並限制在 `0.05` 至 `0.90`，原生 listener 在延遲註冊期間卸載也會正確釋放。
+- `start()` 回傳結果不會覆蓋相機權限拒絕或錯誤狀態；若讀取偏好設定期間 App 已卸載，也不會再啟動原生偵測器。
