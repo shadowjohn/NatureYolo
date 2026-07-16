@@ -11,3 +11,4 @@
 - Phase A 啟動時檢查並請求相機權限；定位權限等 Phase B 的 GPS 功能實際需要時才詢問。
 - 專案根目錄將提供 `run.bat`，讓 Windows 一個指令安裝並啟動連接的 Android 實機。
 - 完整設計見 `docs/superpowers/specs/2026-07-16-nature-yolo-phase-a-design.md`。
+- 已完成 Phase A 實作計畫；實測 project 11 ONNX 為 input `[1,3,640,640]`、output `[1,84,8400]`、opset 14 且無 metadata。
