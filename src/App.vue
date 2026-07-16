@@ -12,30 +12,35 @@ const percent = ref(0)
 const threshold = ref(0.25)
 
 let splashTimer: number | undefined
-let stateHandle: Awaited<ReturnType<typeof NatureDetector.addListener>> | undefined
-let progressHandle: Awaited<ReturnType<typeof NatureDetector.addListener>> | undefined
+let unmounted = false
+type ListenerHandle = Awaited<ReturnType<typeof NatureDetector.addListener>>
+const listenerHandles: ListenerHandle[] = []
 
-async function attachListeners() {
-  stateHandle = await NatureDetector.addListener('state', (event: StateEvent) => {
-    state.value = event.state
-    message.value = event.message ?? ''
-  })
-  progressHandle = await NatureDetector.addListener('downloadProgress', (event: ProgressEvent) => {
-    percent.value = Math.round(event.percent)
-  })
+function normalizeThreshold(value: unknown) {
+  const number = Number(value ?? 0.25)
+  return Number.isFinite(number) ? Math.min(0.9, Math.max(0.05, number)) : 0.25
+}
+
+async function keepListener(promise: Promise<ListenerHandle>) {
+  const handle = await promise
+  if (unmounted) void handle.remove()
+  else listenerHandles.push(handle)
 }
 
 async function finishSplash() {
   showSplash.value = false
   try {
     const saved = await Preferences.get({ key: 'confidenceThreshold' })
-    threshold.value = Number(saved.value ?? '0.25')
-    await NatureDetector.start({
+    const savedThreshold = normalizeThreshold(saved.value)
+    threshold.value = savedThreshold
+    const result = await NatureDetector.start({
       modelUrl: 'https://3wa.tw/myyolo/?mode=downloadONNX&project_id=11',
       modelFilename: 'project_11_onnx.onnx',
       labels: [...COCO80_ZH_TW],
-      threshold: Number(saved.value ?? '0.25'),
+      threshold: savedThreshold,
     })
+    if (result.modelReady) state.value = 'model-ready'
+    else if (state.value === 'camera-ready') state.value = 'model-missing'
   } catch (error) {
     state.value = 'error'
     message.value = error instanceof Error ? error.message : String(error)
@@ -53,21 +58,28 @@ async function downloadModel() {
 
 async function changeThreshold(event: Event) {
   const input = event.currentTarget as HTMLInputElement
-  const value = Math.min(0.9, Math.max(0.05, Number(input.value)))
+  const value = normalizeThreshold(input.value)
   threshold.value = value
   await NatureDetector.setThreshold({ value })
   await Preferences.set({ key: 'confidenceThreshold', value: String(value) })
 }
 
 onMounted(() => {
-  void attachListeners()
+  void keepListener(NatureDetector.addListener('state', (event: StateEvent) => {
+    state.value = event.state
+    message.value = event.message ?? ''
+  }))
+  void keepListener(NatureDetector.addListener('downloadProgress', (event: ProgressEvent) => {
+    percent.value = Math.round(event.percent)
+  }))
   splashTimer = window.setTimeout(() => void finishSplash(), 2000)
 })
 
 onBeforeUnmount(() => {
+  unmounted = true
   window.clearTimeout(splashTimer)
-  void stateHandle?.remove()
-  void progressHandle?.remove()
+  for (const handle of listenerHandles) void handle.remove()
+  listenerHandles.length = 0
 })
 </script>
 

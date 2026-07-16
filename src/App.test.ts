@@ -3,18 +3,30 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App.vue'
 import { COCO80_ZH_TW } from './coco80.zh-TW'
 
-const mocks = vi.hoisted(() => ({
-  stateListener: (_event: { state: string; message?: string }) => {},
-  progressListener: (_event: { received: number; total: number; percent: number }) => {},
-  stateRemove: vi.fn(async () => {}),
-  progressRemove: vi.fn(async () => {}),
-  start: vi.fn(async () => ({ modelReady: false })),
-  downloadModel: vi.fn(async () => {}),
-  setThreshold: vi.fn(async () => {}),
-  openSettings: vi.fn(async () => {}),
-  preferencesGet: vi.fn(async () => ({ value: null as string | null })),
-  preferencesSet: vi.fn(async () => {}),
-}))
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((done) => { resolve = done })
+  return { promise, resolve }
+}
+
+const mocks = vi.hoisted(() => {
+  const stateRemove = vi.fn(async () => {})
+  const progressRemove = vi.fn(async () => {})
+  return {
+    stateListener: (_event: { state: string; message?: string }) => {},
+    progressListener: (_event: { received: number; total: number; percent: number }) => {},
+    stateRemove,
+    progressRemove,
+    listenerHandle: vi.fn(async (event: string) => ({ remove: event === 'state' ? stateRemove : progressRemove })),
+    start: vi.fn(async () => ({ modelReady: false })),
+    downloadModel: vi.fn(async () => {}),
+    setThreshold: vi.fn(async () => {}),
+    openSettings: vi.fn(async () => {}),
+    preferencesGet: vi.fn(async () => ({ value: null as string | null })),
+    preferencesSet: vi.fn(async () => {}),
+  }
+})
+type MockListenerHandle = { remove: typeof mocks.stateRemove }
 
 vi.mock('./detector', () => ({
   NatureDetector: {
@@ -22,14 +34,13 @@ vi.mock('./detector', () => ({
     downloadModel: mocks.downloadModel,
     setThreshold: mocks.setThreshold,
     openSettings: mocks.openSettings,
-    addListener: vi.fn(async (event: string, listener: (event: any) => void) => {
+    addListener: vi.fn((event: string, listener: (event: any) => void) => {
       if (event === 'state') {
         mocks.stateListener = listener
-        return { remove: mocks.stateRemove }
+      } else {
+        mocks.progressListener = listener
       }
-
-      mocks.progressListener = listener
-      return { remove: mocks.progressRemove }
+      return mocks.listenerHandle(event)
     }),
   },
 }))
@@ -41,6 +52,9 @@ vi.mock('@capacitor/preferences', () => ({
 beforeEach(() => {
   vi.useFakeTimers()
   vi.clearAllMocks()
+  mocks.listenerHandle.mockImplementation(async (event: string) => ({
+    remove: event === 'state' ? mocks.stateRemove : mocks.progressRemove,
+  }))
 })
 
 describe('App', () => {
@@ -61,6 +75,43 @@ describe('App', () => {
       labels: [...COCO80_ZH_TW],
       threshold: 0.4,
     })
+    wrapper.unmount()
+  })
+
+  it('shows the download action when start reports no model without an event', async () => {
+    const wrapper = mount(App)
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+
+    expect(wrapper.get('button[data-test="download"]').text()).toBe('下載辨識模型')
+    wrapper.unmount()
+  })
+
+  it('uses a model-ready start result even after an earlier missing event', async () => {
+    mocks.start.mockResolvedValueOnce({ modelReady: true })
+    const wrapper = mount(App)
+    await flushPromises()
+    mocks.stateListener({ state: 'model-missing' })
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+
+    expect(wrapper.find('button[data-test="download"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['NaN', 0.25],
+    ['Infinity', 0.25],
+    ['-0.5', 0.05],
+    ['1.2', 0.9],
+  ])('normalizes a saved threshold of %s to %s', async (saved, expected) => {
+    mocks.preferencesGet.mockResolvedValueOnce({ value: saved })
+    const wrapper = mount(App)
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+
+    expect(mocks.start).toHaveBeenCalledWith(expect.objectContaining({ threshold: expected }))
+    expect(Number((wrapper.get('input[data-test="threshold"]').element as HTMLInputElement).value)).toBe(expected)
     wrapper.unmount()
   })
 
@@ -142,6 +193,44 @@ describe('App', () => {
     const wrapper = mount(App)
     await flushPromises()
     wrapper.unmount()
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(2000)
+
+    expect(mocks.stateRemove).toHaveBeenCalledOnce()
+    expect(mocks.progressRemove).toHaveBeenCalledOnce()
+    expect(mocks.start).not.toHaveBeenCalled()
+  })
+
+  it('removes both listener handles when unmounted before the first registration resolves', async () => {
+    const state = deferred<MockListenerHandle>()
+    const progress = deferred<MockListenerHandle>()
+    mocks.listenerHandle
+      .mockImplementationOnce(() => state.promise)
+      .mockImplementationOnce(() => progress.promise)
+
+    const wrapper = mount(App)
+    await flushPromises()
+    wrapper.unmount()
+    state.resolve({ remove: mocks.stateRemove })
+    await flushPromises()
+    progress.resolve({ remove: mocks.progressRemove })
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(2000)
+
+    expect(mocks.stateRemove).toHaveBeenCalledOnce()
+    expect(mocks.progressRemove).toHaveBeenCalledOnce()
+    expect(mocks.start).not.toHaveBeenCalled()
+  })
+
+  it('removes a second listener handle that resolves after unmount', async () => {
+    const progress = deferred<MockListenerHandle>()
+    mocks.listenerHandle.mockImplementationOnce(async () => ({ remove: mocks.stateRemove }))
+    mocks.listenerHandle.mockImplementationOnce(() => progress.promise)
+
+    const wrapper = mount(App)
+    await flushPromises()
+    wrapper.unmount()
+    progress.resolve({ remove: mocks.progressRemove })
     await flushPromises()
     await vi.advanceTimersByTimeAsync(2000)
 

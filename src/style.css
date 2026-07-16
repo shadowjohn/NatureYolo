@@ -76,6 +76,8 @@ button, input { font: inherit; }
   transform: translate(-50%, -50%);
 }
 
+.settings:active { transform: translate(-50%, -50%) scale(.98); }
+
 .download-progress {
   top: calc(env(safe-area-inset-top) + 1rem);
   left: 50%;
