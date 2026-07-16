@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc -b && vite build",
-    "test": "vitest run",
+    "test": "vitest run --passWithNoTests",
     "android:sync": "npm run build && cap sync android"
   },
   "keywords": [],

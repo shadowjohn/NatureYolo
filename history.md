@@ -16,3 +16,5 @@
 ## 2026-07-16
 
 - Phase A 實作採用 `.worktrees/` 隔離工作區，開發分支為 `codex/nature-yolo-phase-a`，避免直接在 `main` 修改。
+- 已建立 Vue 3 + Capacitor 8 雙平台骨架；Android 最低 API 29、iOS 最低 15，兩者皆鎖定直式。
+- TypeScript 7 與 `vue-tsc` 目前不相容，因此鎖定 TypeScript 5.9；Capacitor 8 Android 需要 Java 21+，本機預設 `JAVA_HOME` 仍是 JDK 8，改用既有 JDK 22 驗證建置。
