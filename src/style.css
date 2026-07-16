@@ -1,2 +1,107 @@
-html, body, #app { width: 100%; height: 100%; margin: 0; background: transparent; }
-body { overflow: hidden; font-family: system-ui, sans-serif; }
+* { box-sizing: border-box; }
+
+html, body, #app, main {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  background: transparent;
+}
+
+body {
+  overflow: hidden;
+  color: #f4fffb;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+button, input { font: inherit; }
+
+.splash {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  background: #021512;
+}
+
+.splash img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+.center-control,
+.settings,
+.download-progress,
+.threshold-control {
+  position: absolute;
+  pointer-events: auto;
+}
+
+.center-control {
+  top: 50%;
+  left: 50%;
+  width: min(82vw, 22rem);
+  text-align: center;
+  transform: translate(-50%, -50%);
+}
+
+.center-control p {
+  margin: .75rem 0 0;
+  padding: .65rem .85rem;
+  border-radius: .75rem;
+  background: rgba(3, 18, 16, .76);
+}
+
+.overlay button {
+  min-height: 3rem;
+  padding: .75rem 1.25rem;
+  border: 1px solid rgba(124, 255, 207, .7);
+  border-radius: 999px;
+  color: #f7fffc;
+  background: rgba(4, 79, 67, .9);
+  box-shadow: 0 .45rem 1.5rem rgba(0, 0, 0, .35);
+}
+
+.overlay button:active { transform: scale(.98); }
+
+.settings {
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.download-progress {
+  top: calc(env(safe-area-inset-top) + 1rem);
+  left: 50%;
+  margin: 0;
+  padding: .55rem .9rem;
+  border-radius: 999px;
+  background: rgba(3, 18, 16, .78);
+  transform: translateX(-50%);
+}
+
+.threshold-control {
+  right: 1rem;
+  bottom: calc(env(safe-area-inset-bottom) + 1rem);
+  left: 1rem;
+  display: grid;
+  gap: .4rem;
+  padding: .75rem 1rem;
+  border: 1px solid rgba(182, 255, 225, .25);
+  border-radius: 1rem;
+  background: rgba(3, 18, 16, .72);
+  box-shadow: 0 .4rem 1.5rem rgba(0, 0, 0, .25);
+  backdrop-filter: blur(.6rem);
+}
+
+.threshold-control input {
+  width: 100%;
+  min-height: 1.5rem;
+  accent-color: #31d49c;
+}
