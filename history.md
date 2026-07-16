@@ -46,3 +46,4 @@
 - 新增 Windows `run.bat`：自動尋找 adb 與 Java 21+、建置、同步、安裝並啟動已授權的 Android 實機。
 - Android adaptive icon 也使用品牌圖，不再沿用 Capacitor 預設前景；資產產生限定 Android/iOS，未保留 PWA 或暫存 alias。
 - `run.bat` 已在 V2302（Android 15）實機成功安裝並啟動 `tw.gis.natureapp`；App 程序存活且無近期 AndroidRuntime crash，首次相機權限提示保留給使用者操作。
+- 實機框選縮在左上角的根因是 project 11 ONNX 已輸出 `0...1` 正規化 xywh，Android/iOS 後處理卻又除以 `640`；兩端已改為直接換算 corners 並限制在 `0...1`，以實際模型候選座標加入回歸檢查。

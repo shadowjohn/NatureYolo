@@ -1,8 +1,6 @@
 import Foundation
 
 enum YoloPostprocessor {
-    private static let inputSize: Float = 640
-
     static func parse(output: [[Float]], threshold: Float, iouThreshold: Float) -> [Detection] {
         precondition(output.count >= 5)
         let candidateCount = output[0].count
@@ -24,10 +22,10 @@ enum YoloPostprocessor {
             }
             guard confidence.isFinite, confidence >= threshold else { continue }
 
-            let left = min(max((x - width / 2) / inputSize, 0), 1)
-            let top = min(max((y - height / 2) / inputSize, 0), 1)
-            let right = min(max((x + width / 2) / inputSize, 0), 1)
-            let bottom = min(max((y + height / 2) / inputSize, 0), 1)
+            let left = min(max(x - width / 2, 0), 1)
+            let top = min(max(y - height / 2, 0), 1)
+            let right = min(max(x + width / 2, 0), 1)
+            let bottom = min(max(y + height / 2, 0), 1)
             guard left < right, top < bottom else { continue }
             detections.append(Detection(
                 left: left,

@@ -2,15 +2,28 @@ import Foundation
 
 @main enum Check {
     static func main() {
+        checkNormalizedModelOutput()
         checkOverlapAndThreshold()
         checkDifferentClassesRemain()
         checkInvalidBoxesAreDropped()
         print("YoloPostprocessorCheck PASS")
     }
 
+    private static func checkNormalizedModelOutput() {
+        let output: [[Float]] = [
+            [0.49956313], [0.35524064], [0.99660760], [0.72931039], [0.49976134],
+        ]
+        let result = YoloPostprocessor.parse(output: output, threshold: 0.25, iouThreshold: 0.45)
+        assert(result.count == 1)
+        assert(abs(result[0].left - 0.001259) < 0.000001)
+        assert(abs(result[0].top) < 0.000001)
+        assert(abs(result[0].right - 0.997867) < 0.000001)
+        assert(abs(result[0].bottom - 0.719896) < 0.000001)
+    }
+
     private static func checkOverlapAndThreshold() {
         let output: [[Float]] = [
-            [320, 322, 100], [320, 322, 100], [200, 200, 20], [200, 200, 20],
+            [0.50, 0.503, 0.156], [0.50, 0.503, 0.156], [0.3125, 0.3125, 0.03125], [0.3125, 0.3125, 0.03125],
             [0.90, 0.80, 0.24], [0.10, 0.10, 0.10],
         ]
         let result = YoloPostprocessor.parse(output: output, threshold: 0.25, iouThreshold: 0.45)
@@ -20,7 +33,7 @@ import Foundation
 
     private static func checkDifferentClassesRemain() {
         let output: [[Float]] = [
-            [320, 320], [320, 320], [200, 200], [200, 200],
+            [0.50, 0.50], [0.50, 0.50], [0.3125, 0.3125], [0.3125, 0.3125],
             [0.90, 0.10], [0.10, 0.85],
         ]
         let result = YoloPostprocessor.parse(output: output, threshold: 0.25, iouThreshold: 0.45)
@@ -30,7 +43,7 @@ import Foundation
 
     private static func checkInvalidBoxesAreDropped() {
         let output: [[Float]] = [
-            [.nan, 700, 320], [320, 700, 320], [100, 0, 80], [100, 20, -1],
+            [.nan, 1.1, 0.50], [0.50, 1.1, 0.50], [0.15625, 0, 0.125], [0.15625, 0.03125, -0.1],
             [0.90, 0.90, 0.90],
         ]
         let result = YoloPostprocessor.parse(output: output, threshold: 0.25, iouThreshold: 0.45)

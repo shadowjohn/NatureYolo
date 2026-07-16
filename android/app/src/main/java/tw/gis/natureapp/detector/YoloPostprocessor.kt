@@ -1,8 +1,6 @@
 package tw.gis.natureapp.detector
 
 object YoloPostprocessor {
-    private const val INPUT_SIZE = 640f
-
     fun parse(output: Array<FloatArray>, threshold: Float, iouThreshold: Float): List<Detection> {
         require(output.size >= 5)
         val candidateCount = output.first().size
@@ -27,10 +25,10 @@ object YoloPostprocessor {
             }
             if (!confidence.isFinite() || confidence < threshold) continue
 
-            val left = ((x - width / 2f) / INPUT_SIZE).coerceIn(0f, 1f)
-            val top = ((y - height / 2f) / INPUT_SIZE).coerceIn(0f, 1f)
-            val right = ((x + width / 2f) / INPUT_SIZE).coerceIn(0f, 1f)
-            val bottom = ((y + height / 2f) / INPUT_SIZE).coerceIn(0f, 1f)
+            val left = (x - width / 2f).coerceIn(0f, 1f)
+            val top = (y - height / 2f).coerceIn(0f, 1f)
+            val right = (x + width / 2f).coerceIn(0f, 1f)
+            val bottom = (y + height / 2f).coerceIn(0f, 1f)
             if (left >= right || top >= bottom) continue
             detections += Detection(left, top, right, bottom, classIndex, confidence)
         }
