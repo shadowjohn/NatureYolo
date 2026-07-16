@@ -1,6 +1,7 @@
 .worktrees/
 node_modules/
 dist/
+ios/App/Pods/
 .idea/
 .vscode/
 *.iml
