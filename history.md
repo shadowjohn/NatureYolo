@@ -35,3 +35,7 @@
 - iOS 已加入官方 `onnxruntime-objc` 1.27.0、固定 YOLO11n shape/name 驗證、BGRA 到 NCHW 前處理及與 Android 一致的 class-aware NMS；Windows 無 Swift/Xcode，仍待 macOS 執行 `pod install`、Swift self-check 與 simulator build。
 - iOS 推論輸入改為固定 `NSMutableData` backing、輸出在 `ORTValue` 明確存活範圍內複製，並以單鎖保護共用 buffer 與信心門檻，避免 bridge 滑桿和推論 data race。
 - iOS NCHW backing 的 raw memory 在每次前處理時明確 `bindMemory` 為 `Float`，裸 pointer 僅存活於該次同步推論，不跨越 `NSMutableData` lifetime。
+- Phase B TODO 已記錄新的免登入手機模型 API：`mobile_model_catalog` 取得最近 10 筆型錄，`mobile_model_download&id={train_id}` 下載 ONNX + `meta.json` ZIP；後續提供模型下載、選擇與切回內建 YOLO11n。
+- iOS 已完成 `NatureDetector` 原生 bridge、後鏡頭 AVFoundation 預覽、BGRA 單序列推論與原生紅框；只在相機權限尚未決定時詢問，背景停止、回前景重新檢查權限。
+- iOS 模型下載固定驗證 HTTPS、HTTP 200 與 `10788809` bytes，先以暫存 `YoloDetector` 驗證，再用 `replaceItemAt`／首次 `moveItem` 保存；失敗只刪 `.part` 並保留舊模型。
+- iOS 靜態契約、plist、Xcode project parser 與 Web 21 項測試已通過；Windows 無 Swift/Xcode，仍待 macOS 跑 pure Swift self-check、`pod install`、`xcodebuild` 與 iOS 15+ 實機驗收。

@@ -18,6 +18,10 @@
 		A10000000000000000000001 /* Detection.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000101 /* Detection.swift */; };
 		A10000000000000000000002 /* YoloPostprocessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000102 /* YoloPostprocessor.swift */; };
 		A10000000000000000000003 /* YoloDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000103 /* YoloDetector.swift */; };
+		A10000000000000000000004 /* ModelStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000105 /* ModelStore.swift */; };
+		A10000000000000000000005 /* DetectorOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000106 /* DetectorOverlayView.swift */; };
+		A10000000000000000000006 /* DetectorCameraView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000107 /* DetectorCameraView.swift */; };
+		A10000000000000000000007 /* NatureDetectorPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000108 /* NatureDetectorPlugin.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -35,6 +39,10 @@
 		A10000000000000000000102 /* YoloPostprocessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YoloPostprocessor.swift; sourceTree = "<group>"; };
 		A10000000000000000000103 /* YoloDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YoloDetector.swift; sourceTree = "<group>"; };
 		A10000000000000000000104 /* App-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "App-Bridging-Header.h"; sourceTree = "<group>"; };
+		A10000000000000000000105 /* ModelStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelStore.swift; sourceTree = "<group>"; };
+		A10000000000000000000106 /* DetectorOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DetectorOverlayView.swift; sourceTree = "<group>"; };
+		A10000000000000000000107 /* DetectorCameraView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DetectorCameraView.swift; sourceTree = "<group>"; };
+		A10000000000000000000108 /* NatureDetectorPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NatureDetectorPlugin.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -89,6 +97,10 @@
 				A10000000000000000000101 /* Detection.swift */,
 				A10000000000000000000102 /* YoloPostprocessor.swift */,
 				A10000000000000000000103 /* YoloDetector.swift */,
+				A10000000000000000000105 /* ModelStore.swift */,
+				A10000000000000000000106 /* DetectorOverlayView.swift */,
+				A10000000000000000000107 /* DetectorCameraView.swift */,
+				A10000000000000000000108 /* NatureDetectorPlugin.swift */,
 			);
 			path = Detector;
 			sourceTree = "<group>";
@@ -178,6 +190,10 @@
 				A10000000000000000000001 /* Detection.swift in Sources */,
 				A10000000000000000000002 /* YoloPostprocessor.swift in Sources */,
 				A10000000000000000000003 /* YoloDetector.swift in Sources */,
+				A10000000000000000000004 /* ModelStore.swift in Sources */,
+				A10000000000000000000005 /* DetectorOverlayView.swift in Sources */,
+				A10000000000000000000006 /* DetectorCameraView.swift in Sources */,
+				A10000000000000000000007 /* NatureDetectorPlugin.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

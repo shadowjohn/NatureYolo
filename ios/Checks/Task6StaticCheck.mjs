@@ -1,0 +1,46 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
+
+const require = createRequire(import.meta.url)
+const plistParser = require('plist')
+const xcode = require('xcode')
+
+const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
+const plugin = read('../App/App/Detector/NatureDetectorPlugin.swift')
+const camera = read('../App/App/Detector/DetectorCameraView.swift')
+const store = read('../App/App/Detector/ModelStore.swift')
+const project = read('../App/App.xcodeproj/project.pbxproj')
+const plist = read('../App/App/Info.plist')
+const storyboard = read('../App/App/Base.lproj/Main.storyboard')
+const capacitorViewController = read('../../node_modules/@capacitor/ios/Capacitor/Capacitor/CAPBridgeViewController.swift')
+const capacitorBridgeProtocol = read('../../node_modules/@capacitor/ios/Capacitor/Capacitor/CAPBridgeProtocol.swift')
+
+assert.deepEqual(
+  [...plugin.matchAll(/CAPPluginMethod\(name: "([^"]+)"/g)].map(match => match[1]),
+  ['start', 'downloadModel', 'setThreshold', 'openSettings'],
+)
+assert.match(plugin, /registerPluginInstance\(NatureDetectorPlugin\(\)\)/)
+assert.match(plugin, /case \.notDetermined:/)
+assert.match(camera, /AVCaptureDevice\.default\([^)]*\.back/)
+assert.match(camera, /kCVPixelFormatType_32BGRA/)
+assert.match(camera, /alwaysDiscardsLateVideoFrames\s*=\s*true/)
+assert.match(store, /URLSessionDownloadDelegate/)
+assert.match(store, /10_788_809/)
+assert.match(store, /replaceItemAt/)
+assert.match(store, /moveItem/)
+assert.match(plist, /NSCameraUsageDescription/)
+assert.doesNotMatch(plist, /NSLocation/)
+assert.match(storyboard, /customClass="NatureBridgeViewController"/)
+assert.equal(plistParser.parse(plist).NSCameraUsageDescription, '用於即時辨識畫面中的物種')
+assert.doesNotThrow(() => xcode.project(fileURLToPath(new URL('../App/App.xcodeproj/project.pbxproj', import.meta.url))).parseSync())
+assert.match(capacitorViewController, /open func capacitorDidLoad\(\)/)
+assert.match(capacitorBridgeProtocol, /func registerPluginInstance\(_ pluginInstance: CAPPlugin\)/)
+
+for (const source of ['ModelStore.swift', 'DetectorOverlayView.swift', 'DetectorCameraView.swift', 'NatureDetectorPlugin.swift']) {
+  assert.equal((project.match(new RegExp(`${source} in Sources`, 'g')) ?? []).length, 2, `${source} must have one build file and one Compile Sources entry`)
+  assert.equal((project.match(new RegExp(`/\\* ${source} \\*/`, 'g')) ?? []).length, 3, `${source} must have one file reference plus two source comments`)
+}
+
+console.log('Task 6 iOS static contract check passed')
