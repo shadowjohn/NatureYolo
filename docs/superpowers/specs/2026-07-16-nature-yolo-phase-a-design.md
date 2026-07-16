@@ -124,4 +124,8 @@ Phase A 不加入物件追蹤器或複雜框線插值。相機預覽不被推論
 ## 延後範圍
 
 Phase B：GPS、定位權限、Easymap JS 圖台、模型清單與切換、上層類群退回策略。定位權限在功能需要時詢問，不在 App 啟動時預先索取。
+
+- 模型型錄：`GET https://nature.focusit.tw/NatureWeb/api/v1/api.php?mode=mobile_model_catalog`，使用最近 10 筆完成 ONNX 轉檔的 `train_id`、`train_name`、`class_count`、`onnx_size`、`zip_size`、`download_url`。
+- 模型下載：`GET https://nature.focusit.tw/NatureWeb/api/v1/api.php?mode=mobile_model_download&id={train_id}`，下載 `mobile_model_{id}.zip`（ONNX + `meta.json`）。
+- UI 支援下載、選擇已安裝模型，以及切回 Phase A 內建的 YOLO11n。
 Phase C：拍照、相片保存、EXIF/GPS 寫入與觀察紀錄流程。
